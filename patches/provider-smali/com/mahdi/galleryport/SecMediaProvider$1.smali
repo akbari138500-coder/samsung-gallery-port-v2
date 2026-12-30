@@ -33,7 +33,7 @@
         }
     .end annotation
 
-    .line 265
+    .line 570
     iput-object p1, p0, Lcom/mahdi/galleryport/SecMediaProvider$1;->this$0:Lcom/mahdi/galleryport/SecMediaProvider;
 
     invoke-direct {p0}, Ljava/lang/Object;-><init>()V
@@ -46,7 +46,7 @@
 .method public run()V
     .registers 2
 
-    .line 266
+    .line 571
     iget-object v0, p0, Lcom/mahdi/galleryport/SecMediaProvider$1;->this$0:Lcom/mahdi/galleryport/SecMediaProvider;
 
     # invokes: Lcom/mahdi/galleryport/SecMediaProvider;->notifySecMedia()V

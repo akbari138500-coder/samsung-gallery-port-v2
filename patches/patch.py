@@ -88,6 +88,37 @@ if 'android:authorities="secmedia;sectrash"' not in s:
                 'android:exported="true" android:initOrder="1000" '
                 'android:name="com.mahdi.galleryport.SecMediaProvider"/>')
     s = s.replace('</application>', provider + '</application>')
+# --- Photo Editor link (Edit button) -------------------------------------
+# Gallery starts SPEActivity by explicit component (filepath=MediaStore
+# uri, need_result, GRANT_READ|WRITE + grantUriPermission) and binds
+# PresetService/FinishService. Two things broke that on CMF:
+#  * <queries> never declared the editor package, so package/provider
+#    visibility (targetSdk 34) could hide it from feature checks
+#    (Features.SUPPORT_PHOTO_EDIT -> isPackageEnabled) despite
+#    QUERY_ALL_PACKAGES. Declare it explicitly.
+#  * LocalProvider2 (com.sec.android.gallery3d.provider2) is guarded by
+#    provider2.READ/WRITE, defined here as signatureOrSystem. The Photo
+#    Editor port is signed with a different key, so it could never read
+#    or write back through provider2 (save/return path). Downgrade both
+#    to normal and strip the provider guards so install order and
+#    signing keys cannot break the round trip. The editor side does the
+#    symmetric fix for its own signature permission.
+if '<package android:name="com.sec.android.mimage.photoretouching"/>' not in s:
+    s = s.replace('</queries>',
+                  '        <package android:name='
+                  '"com.sec.android.mimage.photoretouching"/>\n'
+                  '        <provider android:authorities='
+                  '"com.sec.android.mimage.photoretouching.decoration"/>\n'
+                  '    </queries>', 1)
+for perm in ('com.sec.android.gallery3d.provider2.READ',
+             'com.sec.android.gallery3d.provider2.WRITE'):
+    s = s.replace(f'<permission android:name="{perm}" '
+                  f'android:protectionLevel="signatureOrSystem"/>',
+                  f'<permission android:name="{perm}" '
+                  f'android:protectionLevel="normal"/>')
+    s = s.replace(f' android:readPermission="{perm}"', '')
+    s = s.replace(f' android:writePermission="{perm}"', '')
+print('edit-link: editor declared in <queries>, provider2 opened')
 open(manifest, 'w').write(s)
 
 # ---- targetSdk lowering (Dialer-port lesson) -----------------------------
@@ -284,21 +315,111 @@ for d in smali_dirs:
             t = open(p, errors='ignore').read()
             orig = t
             if f == 'LocalThumbnailLoaderImpl.smali':
-                # Scoped-storage thumbnail fallback (see
-                # SecMediaProvider.decodeThumb): raw _data decodeFile
-                # is denied on targetSdk 34 without All-files access
-                # -> grey placeholder album/timeline thumbnails.
+                # Scoped-storage thumbnails (see
+                # SecMediaProvider.decodeThumbById). The previous
+                # thumbfix only patched decodeFile() in
+                # getBitmapFromOriginal() and resolved _data=? in
+                # MediaStore.Files - a selection scoped storage
+                # does not honour for other apps' media on
+                # Android 15/16, so it returned nothing and every
+                # thumbnail stayed grey; videos (FileInputStream
+                # on the raw path) and album covers (no fileId)
+                # never reached it at all.
+                # 1) getThumbnail(): try MediaStore by item
+                #    fileId/mediaId first (image, video and album
+                #    cover alike); null falls through to Samsung's
+                #    original loader unchanged.
+                get_thumb = (
+                    '.method public getThumbnail('
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'type/ReqInfo;)Landroid/graphics/Bitmap;\n'
+                    '    .locals 5\n'
+                    '    iget-object v0, p1, '
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'type/ReqInfo;->item:Lcom/samsung/android/gallery/'
+                    'module/thumbnail/type/ThumbnailInterface;\n'
+                    '    iget-object v1, p1, '
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'type/ReqInfo;->path:Ljava/lang/String;\n'
+                    '    invoke-static {v1}, Landroid/text/TextUtils;'
+                    '->isEmpty(Ljava/lang/CharSequence;)Z\n'
+                    '    move-result v2\n'
+                    '    if-eqz v2, :cond_thumb_by_id\n'
+                    '    const/4 v0, 0x0\n'
+                    '    return-object v0\n'
+                    '    :cond_thumb_by_id\n'
+                    '    const/4 v2, 0x0\n'
+                    '    iget v3, p1, '
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'type/ReqInfo;->targetSize:I\n'
+                    '    invoke-static {v0, v1, v2, v3}, '
+                    'Lcom/mahdi/galleryport/SecMediaProvider;'
+                    '->decodeThumbById(Ljava/lang/Object;'
+                    'Ljava/lang/String;'
+                    'Landroid/graphics/BitmapFactory$Options;I)'
+                    'Landroid/graphics/Bitmap;\n'
+                    '    move-result-object v4\n'
+                    '    if-eqz v4, :cond_thumb_original\n'
+                    '    iput-object v4, p1, '
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'type/ReqInfo;->bitmap:Landroid/graphics/Bitmap;\n'
+                    '    return-object v4\n'
+                    '    :cond_thumb_original\n'
+                    '    invoke-interface {v0}, '
+                    'Lcom/samsung/android/gallery/database/dbtype/'
+                    'FileItemInterface;->isVideo()Z\n'
+                    '    move-result v0\n'
+                    '    if-eqz v0, :cond_thumb_image\n'
+                    '    invoke-virtual {p0, p1}, '
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'logic/AbsThumbnailLoaderImpl;->getVideoThumbnail('
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'type/ReqInfo;)Landroid/graphics/Bitmap;\n'
+                    '    move-result-object p0\n'
+                    '    return-object p0\n'
+                    '    :cond_thumb_image\n'
+                    '    invoke-virtual {p0, p1}, '
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'logic/LocalThumbnailLoaderImpl;'
+                    '->getImageThumbnail('
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'type/ReqInfo;)Landroid/graphics/Bitmap;\n'
+                    '    move-result-object p0\n'
+                    '    return-object p0\n'
+                    '.end method')
+                t2, n = re.subn(
+                    r'\.method public getThumbnail\('
+                    r'Lcom/samsung/android/gallery/module/thumbnail/'
+                    r'type/ReqInfo;\)Landroid/graphics/Bitmap;.*?'
+                    r'\.end method',
+                    lambda m: get_thumb, t, count=1, flags=re.S)
+                print('getThumbnail decodeThumbById patched:', n)
+                assert n == 1, 'getThumbnail method not found'
+                t = t2
+                # 2) getBitmapFromOriginal() decodeFile site: pass
+                #    the item too (v5/v6 are dead at that point:
+                #    v5 was the heap-size pair, v6 the constant 1;
+                #    later code and the OOM catch use v0-v4/p1).
                 t = t.replace(
+                    'invoke-static {v1, v4}, '
                     'Lcom/samsung/android/gallery/module/graphics/'
                     'ImageDecoder;->decodeFile(Ljava/lang/String;'
                     'Lcom/samsung/android/gallery/module/graphics/'
                     'BitmapOptions;)Landroid/graphics/Bitmap;',
+                    'iget-object v5, p1, '
+                    'Lcom/samsung/android/gallery/module/thumbnail/'
+                    'type/ReqInfo;->item:Lcom/samsung/android/gallery/'
+                    'module/thumbnail/type/ThumbnailInterface;\n'
+                    '    const/4 v6, 0x0\n'
+                    '    invoke-static {v5, v1, v4, v6}, '
                     'Lcom/mahdi/galleryport/SecMediaProvider;'
-                    '->decodeThumb(Ljava/lang/String;'
-                    'Landroid/graphics/BitmapFactory$Options;)'
+                    '->decodeThumbById(Ljava/lang/Object;'
+                    'Ljava/lang/String;'
+                    'Landroid/graphics/BitmapFactory$Options;I)'
                     'Landroid/graphics/Bitmap;')
-                print('thumbnail decodeThumb patched:',
-                      t.count('decodeThumb'))
+                print('thumbnail decodeThumbById patched:',
+                      t.count('decodeThumbById'))
+                assert t.count('decodeThumbById') == 2
             if f == 'RuntimePermissionUtil.smali':
                 t = t.replace(
                     'invoke-virtual {p0, v3}, Landroid/content/Context;'

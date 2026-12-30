@@ -128,3 +128,56 @@ was empty on a real library. CI seeds were PNGs inserted manually
   STORAGE - real-phone conditions), and asserts MediaStore count,
   secmedia `files` total ≥20, Camera bucket ≥12, albums ≥2, and a
   non-empty timeline after relaunch.
+
+## Photo Editor Edit link fix (2026-12-30)
+Edit starts `com.sec.android.mimage.photoretouching/.SPEActivity`
+explicitly (`filepath`=MediaStore URI, `service`, `need_result`,
+GRANT_READ|WRITE + grantUriPermission) and binds PresetService /
+FinishService. The ports use different signing keys, so the editor's
+`signatureOrSystem` permission blocked Gallery from its services and
+several activities, FinishService was missing from the editor, and
+this app never declared the editor in `<queries>`; symmetrically
+LocalProvider2's provider2 READ/WRITE (`signatureOrSystem`, defined
+here) blocked the editor's save/return path. Fixes: editor +
+decoration provider declared in `<queries>` here; provider2
+permissions downgraded to normal and provider guards stripped.
+Editor side (samsung-photoeditor-port): its signature permission
+downgraded/stripped, FinishService stub added, Gallery/secmedia in
+`<queries>`, media gate relaxed to images-only. Smoke lives in the
+editor repo (`tools/smoke.sh`, both APKs, Gallery-style Edit intent).
+
+## Thumbnail grey-placeholder fix (2026-12-30, after thumbfix)
+Thumbnails stayed grey on the CMF Phone 1 (Android 16, targetSdk 34,
+READ_MEDIA_IMAGES granted, no All-files access) after the first
+thumbfix. Root causes, all in the decode path, none in the dataset
+(timeline rows were present):
+- The first thumbfix only patched `decodeFile()` in
+  `getBitmapFromOriginal()` and resolved the file by querying
+  MediaStore.Files with selection `_data=?` - the one selection
+  scoped storage does not honour for other apps' media on
+  Android 15/16, so resolution returned no row.
+- Videos never reached it: `getVideoThumbnail()` opens
+  `FileInputStream(path)`, which throws under scoped storage.
+- Album covers never reached it either: album items get their
+  fileId from `cover_rect` (`MediaItemBuilder.setAlbumCover`
+  parses `rect;fileId;orientation;storageType;mediaType;...`),
+  and our album rows left `cover_rect` NULL, so cover items had
+  fileId 0 and only a raw path. `__fileMediaId` was likewise
+  never populated, so `getMediaId()` was 0 for every item.
+Fix: `LocalThumbnailLoaderImpl.getThumbnail()` calls
+`SecMediaProvider.decodeThumbById(item, path, null, targetSize)`
+first - image, video and album cover alike. It reads
+`getFileId()`/`getMediaId()` by reflection (both are the MediaStore
+`_id` in our mirror) and `loadThumbnail()`s the MediaStore
+Images/Video URI directly; fallbacks are display-name +
+relative_path query, display-name query verified against `_data`,
+legacy `_data=?`, `openInputStream` decode, and direct file decode
+when readable. Null falls through to Samsung's original loader.
+Album rows now carry a coherent cover (most-recent item) with
+`cover_rect` encoding its id/orientation/type/size, and the mirror
+populates `__fileMediaId`/`__mediaId`. CI seeds are now saturated
+800x600 PNGs (plus 2 XMP JPEGs for the mirror regression) and the
+smoke pixel-checks timeline + Albums screenshots
+(`tools/pixel_check.py`: saturated-pixel fraction + hue count) and
+asserts `thumbById ok` log lines - the old 1x1 white seeds could
+not distinguish grey placeholders from real thumbnails.

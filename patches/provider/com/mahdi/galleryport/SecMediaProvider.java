@@ -129,6 +129,7 @@ public class SecMediaProvider extends ContentProvider {
         "__longitude REAL", "__Address TEXT", "__countryCode TEXT",
         "__size INTEGER DEFAULT 0", "__mimeType TEXT", "__hash TEXT",
         "__secMediaId INTEGER DEFAULT 0", "__volumeValid INTEGER DEFAULT 1",
+        "__fileMediaId INTEGER DEFAULT 0", "__mediaId INTEGER DEFAULT 0",
         "__originPath TEXT", "__originTitle TEXT", "__filterData TEXT",
         "__dynamicViewInfo TEXT", "__bestImage INTEGER DEFAULT 0",
         "__burstGroupID INTEGER DEFAULT 0", "__GroupMediaID INTEGER DEFAULT 0",
@@ -236,60 +237,297 @@ public class SecMediaProvider extends ContentProvider {
             new ConcurrentHashMap<>();
 
     /**
-     * Thumbnail decode with scoped-storage fallback. Gallery's
-     * LocalThumbnailLoaderImpl decodeFile()s the raw _data path;
-     * on targetSdk 34 without All-files access that is denied for
-     * other apps' media, so every album/timeline thumbnail became
-     * the grey placeholder (real phone, 2026-12-30) even though
-     * READ_MEDIA_IMAGES was granted. Fall back to MediaStore:
-     * resolve _data -> content URI once (cached) and loadThumbnail.
+     * Thumbnail decode that does not depend on raw _data access.
+     *
+     * Why the previous thumbfix still showed grey on the CMF Phone 1
+     * (Android 16, targetSdk 34, READ_MEDIA_IMAGES granted, no
+     * All-files access): it only patched the decodeFile() call in
+     * getBitmapFromOriginal() and resolved the file by querying
+     * MediaStore.Files with selection "_data=?". That is the one
+     * selection scoped storage does not honour for other apps'
+     * media (the _data column is redacted / not selectable on
+     * Android 15/16), so resolution returned no row and the loader
+     * fell back to the grey placeholder. It also never ran at all
+     * for videos (AbsThumbnailLoaderImpl.getVideoThumbnail opens
+     * FileInputStream(path), which throws) or for album covers
+     * (album items carry no fileId unless cover_rect encodes it,
+     * and our album rows left cover_rect NULL).
+     *
+     * Fix: LocalThumbnailLoaderImpl.getThumbnail() now calls
+     * decodeThumbById() first, passing the item itself. We read
+     * getFileId()/getMediaId() (both are the MediaStore _id in our
+     * mirror: __absID and __fileMediaId) by reflection - the
+     * provider must not compile against Samsung classes - and
+     * loadThumbnail() the MediaStore Images/Video URI directly.
+     * No _data selection, no raw path open. Fallbacks, in order:
+     * display-name + relative_path query (album covers, id==0),
+     * display-name query verified against _data, legacy _data=?
+     * query, openInputStream decode, direct file decode when the
+     * path happens to be readable (All-files access granted).
+     * Returning null lets Samsung's original loader run unchanged.
      */
-    public static Bitmap decodeThumb(String path,
-                                     BitmapFactory.Options opts) {
-        if (path == null) return null;
+    public static Bitmap decodeThumbById(Object item, String path,
+                                         BitmapFactory.Options opts,
+                                         int targetSize) {
+        Context ctx = appCtx;
+        if (ctx == null) return null;
+        long fileId = callLong(item, "getFileId");
+        long mediaId = callLong(item, "getMediaId");
+        boolean video = callBool(item, "isVideo");
+        String mime = callString(item, "getMimeType");
+        if (mime != null && mime.startsWith("video/")) video = true;
+        if (path == null) path = callString(item, "getPath");
+        int req = targetSize > 0 ? targetSize : 512;
+        if (opts != null && opts.inSampleSize > 1) req = 1024;
+        req = Math.max(256, Math.min(req, 1024));
         try {
-            if (new File(path).canRead()) {
+            long[] ids = fileId == mediaId
+                    ? new long[]{fileId} : new long[]{fileId, mediaId};
+            for (long id : ids) {
+                if (id <= 0) continue;
+                for (Uri uri : idUris(id, video)) {
+                    Bitmap b = loadThumb(ctx, uri, req);
+                    if (b != null) {
+                        Log.i(TAG, "thumbById ok id=" + id + " uri="
+                                + uri.getPathSegments() + " "
+                                + b.getWidth() + "x" + b.getHeight());
+                        return b;
+                    }
+                }
+            }
+            Uri uri = resolveByPath(ctx, path, video);
+            if (uri != null) {
+                Bitmap b = loadThumb(ctx, uri, req);
+                if (b != null) {
+                    Log.i(TAG, "thumbById ok byPath uri=" + uri + " "
+                            + b.getWidth() + "x" + b.getHeight());
+                    return b;
+                }
+                if (!video) {
+                    b = decodeStream(ctx, uri, opts, req);
+                    if (b != null) {
+                        Log.i(TAG, "thumbById ok byStream uri=" + uri
+                                + " " + b.getWidth() + "x" + b.getHeight());
+                        return b;
+                    }
+                }
+            }
+            if (path != null && new File(path).canRead()) {
                 Bitmap b = BitmapFactory.decodeFile(path, opts);
                 if (b != null) return b;
             }
-        } catch (Exception ignored) {}
-        Context ctx = appCtx;
-        if (ctx == null) return null;
-        try {
-            Uri uri = thumbUriCache.get(path);
-            if (uri == null) {
-                Cursor c = ctx.getContentResolver().query(
-                        MediaStore.Files.getContentUri("external"),
-                        new String[]{"_id", "media_type"},
-                        "_data=?", new String[]{path}, null);
-                if (c != null) {
-                    try {
-                        if (c.moveToFirst()) {
-                            long id = c.getLong(0);
-                            int type = c.getInt(1);
-                            Uri base = type == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-                                    ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                                    : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                            uri = Uri.withAppendedPath(base,
-                                    String.valueOf(id));
-                        }
-                    } finally { c.close(); }
-                }
-                if (uri == null) return null;
-                thumbUriCache.put(path, uri);
-            }
-            if (Build.VERSION.SDK_INT >= 29) {
-                return ctx.getContentResolver().loadThumbnail(
-                        uri, new Size(1024, 1024), null);
-            }
-            InputStream in = ctx.getContentResolver().openInputStream(uri);
-            if (in == null) return null;
-            try { return BitmapFactory.decodeStream(in, null, opts); }
-            finally { in.close(); }
-        } catch (Exception e) {
-            Log.e(TAG, "decodeThumb fallback failed " + path, e);
+            Log.w(TAG, "thumbById fail fileId=" + fileId + " mediaId="
+                    + mediaId + " video=" + video + " mime=" + mime
+                    + " pathHash=" + (path == null ? 0 : path.hashCode()));
+            return null;
+        } catch (Throwable t) {
+            // Never throw into Samsung's loader; null = original path.
+            Log.e(TAG, "thumbById error fileId=" + fileId, t);
             return null;
         }
+    }
+
+    /** Legacy entry (path only), kept for the decodeFile call site. */
+    public static Bitmap decodeThumb(String path,
+                                     BitmapFactory.Options opts) {
+        return decodeThumbById(null, path, opts, 512);
+    }
+
+    private static Uri[] idUris(long id, boolean video) {
+        Uri img = Uri.withAppendedPath(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                String.valueOf(id));
+        Uri vid = Uri.withAppendedPath(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                String.valueOf(id));
+        Uri files = Uri.withAppendedPath(
+                MediaStore.Files.getContentUri("external"),
+                String.valueOf(id));
+        // MediaStore _ids are unique across collections, so trying
+        // the other collection cannot return a different item.
+        return video ? new Uri[]{vid, img, files}
+                     : new Uri[]{img, vid, files};
+    }
+
+    private static Bitmap loadThumb(Context ctx, Uri uri, int req) {
+        if (Build.VERSION.SDK_INT < 29) return null;
+        try {
+            Bitmap b = ctx.getContentResolver().loadThumbnail(
+                    uri, new Size(req, req), null);
+            if (b != null && b.getWidth() > 0 && b.getHeight() > 0) {
+                return b;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static Bitmap decodeStream(Context ctx, Uri uri,
+                                       BitmapFactory.Options opts,
+                                       int req) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            if (opts != null) {
+                o.inSampleSize = Math.max(1, opts.inSampleSize);
+                o.inPreferredConfig = opts.inPreferredConfig;
+            }
+            if (o.inSampleSize <= 1) {
+                BitmapFactory.Options bounds =
+                        new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                InputStream in =
+                        ctx.getContentResolver().openInputStream(uri);
+                if (in == null) return null;
+                try {
+                    BitmapFactory.decodeStream(in, null, bounds);
+                } finally { in.close(); }
+                int s = 1;
+                while (bounds.outWidth / (s * 2) >= req
+                        && bounds.outHeight / (s * 2) >= req) s *= 2;
+                o.inSampleSize = s;
+            }
+            InputStream in =
+                    ctx.getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            try {
+                Bitmap b = BitmapFactory.decodeStream(in, null, o);
+                if (opts != null && b != null) {
+                    opts.outWidth = o.outWidth;
+                    opts.outHeight = o.outHeight;
+                    opts.outMimeType = o.outMimeType;
+                }
+                return b;
+            } finally { in.close(); }
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Resolve a raw path to a MediaStore URI without selecting on
+     * _data: display name + relative_path first (that pair is the
+     * scoped-storage identity of a media file), then display name
+     * alone verified against the returned _data, then _data=? as a
+     * last resort for older Android versions.
+     */
+    private static Uri resolveByPath(Context ctx, String path,
+                                     boolean video) {
+        if (path == null) return null;
+        Uri cached = thumbUriCache.get(path);
+        if (cached != null) return cached;
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        if (name.isEmpty()) return null;
+        String rel = relativePathOf(path);
+        Uri[] bases = video
+                ? new Uri[]{MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            MediaStore.Files.getContentUri("external")}
+                : new Uri[]{MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            MediaStore.Files.getContentUri("external")};
+        if (rel != null) {
+            for (String r : new String[]{rel, rel + "/"}) {
+                for (Uri base : bases) {
+                    Uri u = queryOne(ctx, base,
+                            "_display_name=? AND relative_path=?",
+                            new String[]{name, r}, path);
+                    if (u != null) {
+                        thumbUriCache.put(path, u);
+                        return u;
+                    }
+                }
+            }
+        }
+        for (Uri base : bases) {
+            Uri u = queryOne(ctx, base, "_display_name=?",
+                    new String[]{name}, path);
+            if (u != null) {
+                thumbUriCache.put(path, u);
+                return u;
+            }
+        }
+        for (Uri base : bases) {
+            Uri u = queryOne(ctx, base, "_data=?",
+                    new String[]{path}, path);
+            if (u != null) {
+                thumbUriCache.put(path, u);
+                return u;
+            }
+        }
+        return null;
+    }
+
+    /** "/storage/emulated/0/DCIM/Camera/IMG.jpg" -> "DCIM/Camera". */
+    private static String relativePathOf(String path) {
+        String[] prefixes = {"/storage/emulated/0/", "/sdcard/",
+                "/storage/self/primary/"};
+        for (String pre : prefixes) {
+            if (path.startsWith(pre)) {
+                String rest = path.substring(pre.length());
+                int slash = rest.lastIndexOf('/');
+                return slash > 0 ? rest.substring(0, slash) : "";
+            }
+        }
+        // Removable volume: /storage/<uuid>/DCIM/Camera/IMG.jpg
+        if (path.startsWith("/storage/")) {
+            String rest = path.substring("/storage/".length());
+            int first = rest.indexOf('/');
+            if (first > 0) {
+                String tail = rest.substring(first + 1);
+                int slash = tail.lastIndexOf('/');
+                if (slash > 0) return tail.substring(0, slash);
+            }
+        }
+        return null;
+    }
+
+    private static Uri queryOne(Context ctx, Uri base, String sel,
+                                String[] args, String wantPath) {
+        Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(base,
+                    new String[]{"_id", "_data"}, sel, args, null);
+            if (c == null) return null;
+            Uri first = null;
+            while (c.moveToNext()) {
+                Uri u = Uri.withAppendedPath(base,
+                        String.valueOf(c.getLong(0)));
+                if (first == null) first = u;
+                String data = c.isNull(1) ? null : c.getString(1);
+                if (wantPath.equals(data)) return u;
+            }
+            // Name+relative_path (or name alone with a single row)
+            // already identifies the file even when _data comes
+            // back redacted/null; only trust a lone match then.
+            return c.getCount() == 1 ? first : null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (c != null) c.close();
+        }
+    }
+
+    private static long callLong(Object item, String method) {
+        if (item == null) return 0;
+        try {
+            Object v = item.getClass().getMethod(method).invoke(item);
+            return v instanceof Number ? ((Number) v).longValue() : 0;
+        } catch (Throwable ignored) { return 0; }
+    }
+
+    private static boolean callBool(Object item, String method) {
+        if (item == null) return false;
+        try {
+            Object v = item.getClass().getMethod(method).invoke(item);
+            return v instanceof Boolean && (Boolean) v;
+        } catch (Throwable ignored) { return false; }
+    }
+
+    private static String callString(Object item, String method) {
+        if (item == null) return null;
+        try {
+            Object v = item.getClass().getMethod(method).invoke(item);
+            return v instanceof String ? (String) v : null;
+        } catch (Throwable ignored) { return null; }
     }
 
     public static int checkPerm(Context ctx, String perm) {
@@ -526,7 +764,8 @@ public class SecMediaProvider extends ContentProvider {
         String[] extra = {"__id", "__absID", "__year", "__dateTaken",
             "__dateModified", "__Title", "__absPath", "__volumeName",
             "__bucketID", "__Type", "__width", "__height", "__orientation",
-            "__mediaType", "sec_media_id", "media_id", "datetime"};
+            "__mediaType", "sec_media_id", "media_id", "datetime",
+            "__fileMediaId", "__mediaId"};
         for (String e : extra) names.add(e);
         StringBuilder ph = new StringBuilder();
         for (int i = 0; i < names.size(); i++) ph.append("?,");
@@ -601,6 +840,10 @@ public class SecMediaProvider extends ContentProvider {
                 st.bindLong(++p, id);              // sec_media_id
                 st.bindLong(++p, id);              // media_id
                 st.bindLong(++p, taken);           // datetime
+                // CursorHolder.indexMediaId reads __fileMediaId;
+                // without it getMediaId() was 0 for every item.
+                st.bindLong(++p, id);              // __fileMediaId
+                st.bindLong(++p, id);              // __mediaId
                 st.executeInsert(); rows++;
               } catch (Exception e) {
                 // One bad row must never empty the whole mirror.
@@ -642,13 +885,36 @@ public class SecMediaProvider extends ContentProvider {
     }
 
     private void populateAlbums(SQLiteDatabase fresh) {
+        // One row per bucket; bare columns come from the row with
+        // MAX(date_modified) (SQLite min/max bare-column rule), so
+        // cover_path/default_cover_path/cover_rect all describe the
+        // same, most recent item. cover_rect is how Samsung encodes
+        // the cover's identity: MediaItemBuilder.setAlbumCover
+        // parses "rect;fileId;orientation;storageType;mediaType;
+        // width;height;dateModified;?;duration;size;dateTaken;?;
+        // orientationTag" and sets mFileID/mMediaID from it. Our
+        // rows used to leave cover_rect NULL, so album items had
+        // fileId 0 and only a raw cover path - unopenable under
+        // scoped storage, hence grey album covers even when the
+        // timeline worked. StorageType.Local=1, media_type is
+        // already 1=image / 3=video, matching MediaType.toInt().
         String cols = "(__bucketID, __absPath, __Title, folder_id,"
-            + " folder_name, default_cover_path, cover_path, album_order,"
-            + " album_count, __ishide, __dateModified, __albumLevel,"
-            + " __albumType, __volumeName)";
+            + " folder_name, default_cover_path, cover_path, cover_rect,"
+            + " album_order, album_count, __ishide, __dateModified,"
+            + " __albumLevel, __albumType, __volumeName)";
         String select = "SELECT CAST(bucket_id AS INTEGER),"
             + " '/storage/emulated/0/' || TRIM(COALESCE(relative_path,''),'/'),"
-            + " bucket_display_name, NULL, NULL, MAX(_data), MAX(_data),"
+            + " bucket_display_name, NULL, NULL, _data, _data,"
+            + " '0,0,1,1;' || CAST(_id AS INTEGER)"
+            + " || ';' || COALESCE(CAST(orientation AS INTEGER),0)"
+            + " || ';1;' || COALESCE(CAST(media_type AS INTEGER),1)"
+            + " || ';' || COALESCE(CAST(width AS INTEGER),0)"
+            + " || ';' || COALESCE(CAST(height AS INTEGER),0)"
+            + " || ';' || COALESCE(CAST(date_modified AS INTEGER),0)"
+            + " || ';0;' || COALESCE(CAST(duration AS INTEGER),0)"
+            + " || ';' || COALESCE(CAST(_size AS INTEGER),0)"
+            + " || ';' || COALESCE(CAST(datetime AS INTEGER),0)"
+            + " || ';0;0',"
             + " 0, COUNT(*), 0,"
             + " MAX(COALESCE(CAST(date_modified AS INTEGER),0)),"
             + " 0, 1, 'external_primary'"

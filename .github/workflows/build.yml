@@ -65,15 +65,18 @@ jobs:
         run: |
           java -jar apktool.jar d -f -r -o built-decoded SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk
           python3 tools/closure.py built-decoded
-      - name: Seed test media DCIM Pictures JPEGs with XMP
+      - name: Seed test media DCIM Pictures colourful PNGs + XMP JPEGs
         run: |
           python3 - <<'PY'
           import base64, os, struct, zlib
-          # 1x1 JPEG; insert an XMP APP1 segment like real camera /
-          # edited photos carry. MediaProvider stores that packet in
-          # the xmp BLOB column - the column whose getString() used
-          # to roll back the whole secmedia mirror (empty timeline
-          # on a real phone; CI PNG seeds had xmp=NULL and passed).
+          # Colourful 800x600 PNGs: grey-placeholder thumbnails are
+          # indistinguishable from real ones with the old 1x1 white
+          # JPEG seeds, so the smoke never noticed broken thumbnail
+          # decoding. Saturated solids in many hues let
+          # tools/pixel_check.py prove thumbnails actually render.
+          # Two XMP JPEGs stay: MediaProvider stores their XMP APP1
+          # packet in the xmp BLOB column whose getString() used to
+          # roll back the whole secmedia mirror (empty timeline).
           base = base64.b64decode(
               '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////'
               '2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB'
@@ -90,24 +93,38 @@ jobs:
               com = f'seed-{idx}'.encode()
               comment = b'\xff\xfe' + struct.pack('>H', len(com) + 2) + com
               open(path, 'wb').write(base[:2] + app1 + comment + base[2:])
-          os.makedirs('seed/DCIM/Camera', exist_ok=True)
-          os.makedirs('seed/Pictures', exist_ok=True)
-          for i in range(12):
-              jpeg(f'seed/DCIM/Camera/IMG_202612{i:02d}.jpg', i)
-          for i in range(6):
-              jpeg(f'seed/Pictures/pic{i}.jpg', 100 + i)
           def png(path, rgb):
-              w, h = 512, 512
-              raw = b''.join(b'\x00' + bytes(rgb) * w for _ in range(h))
+              w, h = 800, 600
+              # solid colour with a darker diagonal band, so a
+              # thumbnail is recognisably this photo, not UI chrome
+              rows = []
+              for y in range(h):
+                  row = bytearray()
+                  for x in range(w):
+                      c = rgb if (x + y) % 200 < 150 else tuple(v // 2 for v in rgb)
+                      row += bytes(c)
+                  rows.append(b'\x00' + bytes(row))
+              raw = b''.join(rows)
               def chunk(t, d):
                   c = struct.pack('>I', len(d)) + t + d
                   return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
               open(path, 'wb').write(b'\x89PNG\r\n\x1a\n'
                   + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
                   + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
-          png('seed/Pictures/smoke1.png', (200, 30, 30))
-          png('seed/Pictures/smoke2.png', (30, 30, 200))
-          print('seeded 12 DCIM/Camera jpg + 6 Pictures jpg + 2 Pictures png')
+          colours = [(220,30,30),(30,200,30),(30,30,220),(220,200,20),
+                     (200,30,200),(20,200,200),(240,120,20),(120,30,220),
+                     (20,160,80),(220,80,140),(80,140,240),(160,220,30),
+                     (240,60,90),(40,220,160),(90,60,240),(230,170,40),
+                     (30,120,200),(200,40,120)]
+          os.makedirs('seed/DCIM/Camera', exist_ok=True)
+          os.makedirs('seed/Pictures', exist_ok=True)
+          for i in range(12):
+              png(f'seed/DCIM/Camera/IMG_202612{i:02d}.png', colours[i])
+          for i in range(6):
+              png(f'seed/Pictures/pic{i}.png', colours[12 + i])
+          jpeg('seed/Pictures/xmp1.jpg', 201)
+          jpeg('seed/Pictures/xmp2.jpg', 202)
+          print('seeded 12 DCIM/Camera png + 6 Pictures png + 2 Pictures xmp jpg')
           PY
       - name: Enable KVM
         run: |
@@ -188,7 +205,20 @@ jobs:
             adb shell am start -W -n com.sec.android.gallery3d/com.samsung.android.gallery.app.activity.GalleryActivity | grep -E 'TotalTime|WaitTime|Status' || true
             sleep 10
             adb exec-out screencap -p > smoke3-target${{ matrix.target_sdk }}.png
+            THUMB_OK=$(grep -c "thumbById ok" logcat2-target${{ matrix.target_sdk }}.txt || true); echo "thumbById ok lines=$THUMB_OK"; grep "thumbById" logcat2-target${{ matrix.target_sdk }}.txt | head -20 || true; test "$THUMB_OK" -ge 5 || { echo "FAIL: decodeThumbById did not produce thumbnails"; exit 1; }
+            adb shell uiautomator dump /sdcard/ui3.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/ui3.xml ui3-target${{ matrix.target_sdk }}.xml || true
+            COORDS=$(python3 -c "import re,sys; t=open('ui3-target${{ matrix.target_sdk }}.xml').read(); m=re.search(r'text=\"Albums\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',t) or re.search(r'content-desc=\"Albums\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',t); print((int(m.group(1))+int(m.group(3)))//2,(int(m.group(2))+int(m.group(4)))//2) if m else print('')" 2>/dev/null || true)
+            echo "Albums tap coords: $COORDS"
+            if [ -n "$COORDS" ]; then adb shell input tap $COORDS; sleep 8; adb exec-out screencap -p > albums-target${{ matrix.target_sdk }}.png; adb shell uiautomator dump /sdcard/uialb.xml >/dev/null 2>&1 || true; adb pull /sdcard/uialb.xml ui-albums-target${{ matrix.target_sdk }}.xml || true; adb logcat -d > logcat-albums-target${{ matrix.target_sdk }}.txt; grep "thumbById" logcat-albums-target${{ matrix.target_sdk }}.txt | tail -20 || true; else echo "WARN: Albums tab not found in UI dump"; fi
             echo "OK: Gallery alive after launch+relaunch, no FATAL"
+      - name: Pixel-check thumbnails are colourful, not grey
+        if: always()
+        run: |
+          python3 -m pip install --quiet pillow
+          ls -lh smoke*.png albums*.png 2>/dev/null || true
+          python3 tools/pixel_check.py smoke3-target${{ matrix.target_sdk }}.png 0.03 4
+          if [ -f albums-target${{ matrix.target_sdk }}.png ]; then python3 tools/pixel_check.py albums-target${{ matrix.target_sdk }}.png 0.02 2; else echo "FAIL: no Albums screenshot to pixel-check"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -198,6 +228,10 @@ jobs:
             smoke-target${{ matrix.target_sdk }}.png
             smoke2-target${{ matrix.target_sdk }}.png
             smoke3-target${{ matrix.target_sdk }}.png
+            albums-target${{ matrix.target_sdk }}.png
+            logcat-albums-target${{ matrix.target_sdk }}.txt
+            ui3-target${{ matrix.target_sdk }}.xml
+            ui-albums-target${{ matrix.target_sdk }}.xml
             logcat-target${{ matrix.target_sdk }}.txt
             logcat2-target${{ matrix.target_sdk }}.txt
             ui-target${{ matrix.target_sdk }}.xml
