@@ -18,7 +18,7 @@ jobs:
           java-version: '21'
       - name: Fetch Samsung-signed APK (hash-verified, retry)
         run: |
-          for i in 1 2 3; do python3 fetch_apk.py && break || sleep 10; done
+          for i in 1 2 3 4 5 6; do python3 fetch_apk.py && break || sleep 15; done
           test -f gallery.apk
           sha256sum gallery.apk
       - name: Download apktool + build-tools
@@ -110,7 +110,7 @@ jobs:
             adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
             adb pull /sdcard/ui.xml ui-target${{ matrix.target_sdk }}.xml || true
             adb logcat -d > logcat-target${{ matrix.target_sdk }}.txt
-            PID=$(adb shell ps -A | grep com.sec.android.gallery3d | head -1 | awk '{print $2}')
+            PID=$(adb shell dumpsys activity top | grep -m1 com.sec.android.gallery3d || true)
             echo "pid=$PID"
             grep -i "SecMediaProvider" logcat-target${{ matrix.target_sdk }}.txt | head -20 || true
             if [ -z "$PID" ]; then echo "FAIL: process dead after launch"; grep -A 40 "FATAL EXCEPTION" logcat-target${{ matrix.target_sdk }}.txt || tail -100 logcat-target${{ matrix.target_sdk }}.txt; exit 1; fi
@@ -120,7 +120,7 @@ jobs:
             sleep 15
             adb exec-out screencap -p > smoke2-target${{ matrix.target_sdk }}.png
             adb logcat -d > logcat2-target${{ matrix.target_sdk }}.txt
-            PID2=$(adb shell ps -A | grep com.sec.android.gallery3d | head -1 | awk '{print $2}')
+            PID2=$(adb shell dumpsys activity top | grep -m1 com.sec.android.gallery3d || true)
             if [ -z "$PID2" ]; then echo "FAIL: process dead after relaunch"; grep -A 40 "FATAL EXCEPTION" logcat2-target${{ matrix.target_sdk }}.txt || true; exit 1; fi
             grep -o "No pictures or videos" ui-target${{ matrix.target_sdk }}.xml && echo "WARN: timeline empty (seeded media not shown)" || echo "OK: timeline not empty"
             echo "OK: alive after launch+relaunch, pid $PID2"

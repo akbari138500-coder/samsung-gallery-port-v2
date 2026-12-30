@@ -43,6 +43,18 @@ s = re.sub(r'(<uses-feature android:name="com\.samsung[^"]*")/>',
 s = re.sub(r'(<uses-library android:name="(?:com\.samsung[^"]*|'
            r'com\.android\.extensions[^"]*)" android:required=)"true"',
            r'\1"false"', s)
+# uses-native-library (libOpenCL.so etc.) blocks install on target34+
+s = re.sub(r'(<uses-native-library android:name="[^"]*")'
+           r'(?: android:required="(?:true|false)")?/>',
+           r'\1 android:required="false"/>', s)
+# Melon lesson: native libs extracted + legacy storage behaviour
+s = re.sub(r'(<application[^>]*?)android:extractNativeLibs="(?:true|false)"',
+           r'\1android:extractNativeLibs="true"', s)
+if 'extractNativeLibs' not in s:
+    s = s.replace('<application ', '<application android:extractNativeLibs="true" ', 1)
+if 'requestLegacyExternalStorage' not in s:
+    s = s.replace('<application ',
+                  '<application android:requestLegacyExternalStorage="true" ', 1)
 for authority in ('secmedia', 'sectrash'):
     if f'android:authorities="{authority}"' not in s:
         provider = (f'<provider android:authorities="{authority}" '
