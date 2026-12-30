@@ -1,0 +1,674 @@
+package com.mahdi.galleryport;
+
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
+import android.util.Log;
+
+import java.io.FileNotFoundException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * content://secmedia (+ content://sectrash) provider for non-Samsung
+ * devices. Samsung Gallery 16 (SEM_PLATFORM_INT=160000 path) queries
+ * Samsung's MediaProvider at startup for timeline / people / albums
+ * through a raw_sql endpoint; on AOSP that authority does not exist.
+ *
+ * Design (v2, from scratch):
+ *  - Schema built from a deduplicated column set: a duplicate column
+ *    makes CREATE TABLE throw, which silently emptied every cursor in
+ *    the first port. Column names are asserted unique before exec.
+ *  - raw_sql mirrors MediaStore.Files (images+videos) into an
+ *    in-memory SQLite DB with Samsung's extra columns defaulted
+ *    (numeric defaults 0, never NULL, so "__deleteType != 2" style
+ *    filters keep rows), album/mxalbum populated one row per
+ *    MediaStore bucket (folder), people/faces/story tables present
+ *    but empty.
+ *  - Results are materialised into a MatrixCursor inside the provider
+ *    (schema errors surface here, not in the app; no live SQLite
+ *    cursor crosses binder).
+ *  - Self-healing: "no such column/table" adds the missing column
+ *    (typed by name, INTEGER DEFAULT 0 for numeric-looking names) to
+ *    the table resolved through the query's FROM/JOIN aliases, or
+ *    creates the table, then retries. Unknown paths and failures
+ *    return an empty cursor with the requested/parsed projection
+ *    instead of throwing into Gallery.
+ *  - Standard media paths forward to MediaStore.
+ */
+public class SecMediaProvider extends ContentProvider {
+    private static final String TAG = "SecMediaProvider";
+    private SQLiteDatabase db;
+    private long dbBuiltAt = 0;
+
+    /** MediaStore.Files columns mirrored verbatim (Android 11+). */
+    private static final String[] COLS = {
+        "_id", "_data", "_size", "_display_name", "title", "mime_type",
+        "date_added", "date_modified", "date_taken", "media_type",
+        "bucket_id", "bucket_display_name", "width", "height", "duration",
+        "orientation", "is_pending", "is_trashed", "relative_path",
+        "volume_name", "latitude", "longitude", "artist", "album",
+        "composer", "genre", "year", "track", "resolution", "description",
+        "datetaken", "mini_thumb_magic", "parent", "storage_id",
+        "primary_directory", "secondary_directory", "owner_package_name",
+        "is_favorite", "is_drm", "generation_added", "generation_modified",
+        "xmp", "document_id", "instance_id", "original_document_id",
+        "transcode_status", "special_format"
+    };
+
+    /** Samsung-only files columns referenced by Gallery SQL; defaulted. */
+    private static final String[] SEC_COLS = {
+        "media_id INTEGER DEFAULT 0", "group_type INTEGER DEFAULT 0",
+        "group_id INTEGER DEFAULT 0", "burst_group_id INTEGER DEFAULT 0",
+        "best_image INTEGER DEFAULT 0", "is_hide INTEGER DEFAULT 0",
+        "is_cloud INTEGER DEFAULT 0", "cloud_original_size INTEGER DEFAULT 0",
+        "cloud_thumb_path TEXT", "sec_media_id INTEGER DEFAULT 0",
+        "sef_file_type INTEGER DEFAULT 0", "revitalized_type INTEGER DEFAULT 0",
+        "revitalized_path TEXT", "recent_primary INTEGER DEFAULT 0",
+        "ai_cache TEXT", "datetime INTEGER DEFAULT 0",
+        "date_touched INTEGER DEFAULT 0", "localtime INTEGER DEFAULT 0",
+        "thumb_path TEXT", "cover_path TEXT", "location TEXT",
+        "people_id INTEGER DEFAULT 0", "face_id INTEGER DEFAULT 0",
+        "story_id INTEGER DEFAULT 0", "highlight_id INTEGER DEFAULT 0",
+        "is_screenshot INTEGER DEFAULT 0", "is_recording INTEGER DEFAULT 0",
+        "motion_photo INTEGER DEFAULT 0", "hdr INTEGER DEFAULT 0",
+        "favorite INTEGER DEFAULT 0", "trash_time INTEGER DEFAULT 0",
+        "deleted_time INTEGER DEFAULT 0", "sync_status INTEGER DEFAULT 0",
+        "cloud_id TEXT", "hash TEXT", "user_tag TEXT",
+        "_data_draft TEXT", "essential_group INTEGER DEFAULT 0"
+    };
+
+    /** Samsung "__" computed columns (each name exactly once). */
+    private static final String[] DUNDER_COLS = {
+        "__id INTEGER DEFAULT 0", "__absID INTEGER DEFAULT 0",
+        "__year INTEGER DEFAULT 0", "__dateTaken INTEGER DEFAULT 0",
+        "__dateModified INTEGER DEFAULT 0", "__dateAdded INTEGER DEFAULT 0",
+        "__Title TEXT", "__absPath TEXT", "__volumeName TEXT",
+        "__bucketID INTEGER DEFAULT 0", "__Type INTEGER DEFAULT 0",
+        "__deleteType INTEGER DEFAULT 0", "__deleteTime INTEGER DEFAULT 0",
+        "__width INTEGER DEFAULT 0", "__height INTEGER DEFAULT 0",
+        "__orientation INTEGER DEFAULT 0", "__mediaType INTEGER DEFAULT 0",
+        "__storageType INTEGER DEFAULT 0", "__ishide INTEGER DEFAULT 0",
+        "__sefFileType INTEGER DEFAULT 0", "__sefFileSubType INTEGER DEFAULT 0",
+        "__isDrm INTEGER DEFAULT 0", "__analyze_info TEXT",
+        "__media_cache TEXT", "__albumType INTEGER DEFAULT 0",
+        "__albumID INTEGER DEFAULT 0", "__albumName TEXT",
+        "__albumLevel INTEGER DEFAULT 0", "__albumDeleted INTEGER DEFAULT 0",
+        "__albumShowInfo INTEGER DEFAULT 0", "__parentAlbumId INTEGER DEFAULT 0",
+        "__ownerPackage TEXT", "__relativePath TEXT",
+        "__isFavourite INTEGER DEFAULT 0", "__isHdr10Video INTEGER DEFAULT 0",
+        "__motionPhotoViewMode INTEGER DEFAULT 0",
+        "__fileDuration INTEGER DEFAULT 0", "__latitude REAL",
+        "__longitude REAL", "__Address TEXT", "__countryCode TEXT",
+        "__size INTEGER DEFAULT 0", "__mimeType TEXT", "__hash TEXT",
+        "__secMediaId INTEGER DEFAULT 0", "__volumeValid INTEGER DEFAULT 1",
+        "__originPath TEXT", "__originTitle TEXT", "__filterData TEXT",
+        "__dynamicViewInfo TEXT", "__bestImage INTEGER DEFAULT 0",
+        "__burstGroupID INTEGER DEFAULT 0", "__GroupMediaID INTEGER DEFAULT 0",
+        "__GroupMediaBest INTEGER DEFAULT 0", "__cloudServerId TEXT",
+        "__cloudTP TEXT", "__cloudOriginalSize INTEGER DEFAULT 0",
+        "__cloudId TEXT", "__cloudCachedPath TEXT",
+        "__cloudBackupState INTEGER DEFAULT 0",
+        "__cloudRevision INTEGER DEFAULT 0", "__cloudServerPath TEXT",
+        "__cloudOriginalBinaryHash TEXT",
+        "__cloudOriginalBinarySize INTEGER DEFAULT 0"
+    };
+
+    private static final String ALBUM_SCHEMA =
+        "(_id INTEGER PRIMARY KEY, __bucketID INTEGER, __absPath TEXT,"
+        + " __Title TEXT, folder_id INTEGER, folder_name TEXT,"
+        + " default_cover_path TEXT, cover_path TEXT, cover_rect TEXT,"
+        + " album_order INTEGER DEFAULT 0, album_count INTEGER DEFAULT 0,"
+        + " __ishide INTEGER DEFAULT 0, __sefFileType INTEGER DEFAULT 0,"
+        + " __isDrm INTEGER DEFAULT 0, __dateModified INTEGER DEFAULT 0,"
+        + " __albumLevel INTEGER DEFAULT 0, __albumType INTEGER DEFAULT 0,"
+        + " __volumeName TEXT, album_sync_status INTEGER DEFAULT 0,"
+        + " essential_album_order INTEGER DEFAULT 0,"
+        + " __albumShowInfo INTEGER DEFAULT 0,"
+        + " __albumDeleted INTEGER DEFAULT 0, __coverSyncRecordId TEXT,"
+        + " __coverSyncData TEXT, __coverSyncDirty INTEGER DEFAULT 0,"
+        + " __restoreTimestamp INTEGER DEFAULT 0,"
+        + " __parentAlbumId INTEGER DEFAULT 0)";
+
+    private static final String[] AUX_TABLES = {
+        "CREATE TABLE group_contents (sec_media_id INTEGER DEFAULT 0,"
+            + " group_type INTEGER DEFAULT 0, group_id INTEGER DEFAULT 0,"
+            + " best_image INTEGER DEFAULT 0, bucket_id INTEGER DEFAULT 0)",
+        "CREATE TABLE cloud (sec_media_id INTEGER DEFAULT 0,"
+            + " _id INTEGER DEFAULT 0, cloud_id TEXT)",
+        "CREATE TABLE highlight (sec_media_id INTEGER DEFAULT 0,"
+            + " _id INTEGER DEFAULT 0)",
+        "CREATE TABLE story_map (sec_media_id INTEGER DEFAULT 0,"
+            + " story_id INTEGER DEFAULT 0, fk_file_id INTEGER DEFAULT 0,"
+            + " fk_story_id INTEGER DEFAULT 0)",
+        "CREATE TABLE story (_id INTEGER PRIMARY KEY, story_id INTEGER DEFAULT 0,"
+            + " title TEXT, cover_path TEXT)",
+        "CREATE TABLE hide_album (bucket_id INTEGER DEFAULT 0,"
+            + " is_hide INTEGER DEFAULT 0)",
+        "CREATE TABLE hide_rule (sec_media_id INTEGER DEFAULT 0,"
+            + " is_hide INTEGER DEFAULT 0, group_id INTEGER DEFAULT 0)",
+        "CREATE TABLE location (sec_media_id INTEGER DEFAULT 0, addr TEXT,"
+            + " latitude REAL, longitude REAL)",
+        "CREATE TABLE location_view (sec_media_id INTEGER DEFAULT 0,"
+            + " addr TEXT, latitude REAL, longitude REAL)",
+        "CREATE TABLE analyze_info (sec_media_id INTEGER DEFAULT 0, info TEXT)",
+        "CREATE TABLE album " + ALBUM_SCHEMA,
+        "CREATE TABLE mxalbum " + ALBUM_SCHEMA,
+        "CREATE TABLE people (sec_media_id INTEGER DEFAULT 0,"
+            + " people_id INTEGER DEFAULT 0, name TEXT, group_id INTEGER DEFAULT 0)",
+        "CREATE TABLE persons (sec_media_id INTEGER DEFAULT 0,"
+            + " people_id INTEGER DEFAULT 0, name TEXT, group_id INTEGER DEFAULT 0)",
+        "CREATE TABLE faces (_id INTEGER PRIMARY KEY,"
+            + " sec_media_id INTEGER DEFAULT 0, group_id INTEGER DEFAULT 0,"
+            + " data TEXT, bucket_id INTEGER DEFAULT 0)",
+        "CREATE TABLE faces_group (group_id INTEGER DEFAULT 0, name TEXT)",
+        "CREATE TABLE scene (sec_media_id INTEGER DEFAULT 0,"
+            + " scene_id INTEGER DEFAULT 0, scene_name TEXT)",
+        "CREATE TABLE scene_map (sec_media_id INTEGER DEFAULT 0,"
+            + " scene_id INTEGER DEFAULT 0)",
+        "CREATE TABLE scene_tag (sec_media_id INTEGER DEFAULT 0,"
+            + " scene_id INTEGER DEFAULT 0, tag_id INTEGER DEFAULT 0)",
+        "CREATE TABLE cluster_rect (sec_media_id INTEGER DEFAULT 0,"
+            + " group_id INTEGER DEFAULT 0)",
+        "CREATE TABLE usertag (sec_media_id INTEGER DEFAULT 0, tag TEXT)",
+        "CREATE TABLE relationship (sec_media_id INTEGER DEFAULT 0,"
+            + " people_id INTEGER DEFAULT 0, relationship INTEGER DEFAULT 0)",
+        "CREATE TABLE trash (_id INTEGER DEFAULT 0, __width INTEGER DEFAULT 0,"
+            + " __height INTEGER DEFAULT 0)",
+        "CREATE TABLE log (_id INTEGER PRIMARY KEY,"
+            + " __category INTEGER DEFAULT 0, __timestamp TEXT, hash TEXT,"
+            + " volume TEXT, __log TEXT)"
+    };
+
+    private static final String[] TABLES = {
+        "files", "group_contents", "cloud", "highlight", "story_map",
+        "story", "hide_album", "hide_rule", "location", "location_view",
+        "analyze_info", "album", "mxalbum", "people", "persons", "faces",
+        "faces_group", "scene", "scene_map", "scene_tag", "cluster_rect",
+        "usertag", "relationship", "trash", "log"
+    };
+
+    @Override public boolean onCreate() {
+        // Lazy: providers are created before Application.onCreate and
+        // before any permission grant; never query MediaStore here.
+        return true;
+    }
+
+    /** Build CREATE TABLE with provably unique column names. */
+    private static String createFilesSql() {
+        LinkedHashMap<String, String> cols = new LinkedHashMap<>();
+        for (String c : COLS) cols.put(c.toLowerCase(), c + " TEXT");
+        for (String[] group : new String[][]{SEC_COLS, DUNDER_COLS}) {
+            for (String def : group) {
+                String name = def.split(" ")[0];
+                if (cols.put(name.toLowerCase(), def) != null) {
+                    Log.e(TAG, "duplicate column dropped: " + name);
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder("CREATE TABLE files (");
+        boolean first = true;
+        for (String def : cols.values()) {
+            if (!first) sb.append(", ");
+            sb.append(def);
+            first = false;
+        }
+        return sb.append(")").toString();
+    }
+
+    private synchronized SQLiteDatabase mirror() {
+        long now = System.currentTimeMillis();
+        if (db != null && now - dbBuiltAt < 15000) return db;
+        SQLiteDatabase fresh = SQLiteDatabase.create(null);
+        fresh.execSQL(createFilesSql());
+        for (String sql : AUX_TABLES) {
+            try { fresh.execSQL(sql); } catch (Exception e) {
+                Log.e(TAG, "aux table failed: " + sql, e);
+            }
+        }
+        Cursor c = null;
+        try {
+            c = getContext().getContentResolver().query(
+                    MediaStore.Files.getContentUri("external"), null,
+                    "media_type IN (1,3)", null, null);
+        } catch (Exception e) {
+            Log.e(TAG, "mirror query failed (permission?)", e);
+        }
+        if (c != null) {
+            fresh.beginTransaction();
+            try {
+                insertRows(fresh, c);
+                fillComputed(fresh);
+                populateAlbums(fresh);
+                fresh.setTransactionSuccessful();
+            } catch (Exception e) {
+                Log.e(TAG, "mirror fill failed", e);
+            } finally {
+                fresh.endTransaction();
+                c.close();
+            }
+        }
+        db = fresh;               // old db left open: cursors may live
+        dbBuiltAt = now;
+        return db;
+    }
+
+    private void insertRows(SQLiteDatabase fresh, Cursor c) {
+        List<String> names = new ArrayList<>();
+        for (String col : COLS) names.add(col);
+        String[] extra = {"__id", "__absID", "__year", "__dateTaken",
+            "__dateModified", "__Title", "__absPath", "__volumeName",
+            "__bucketID", "__Type", "__width", "__height", "__orientation",
+            "__mediaType", "sec_media_id", "media_id", "datetime"};
+        for (String e : extra) names.add(e);
+        StringBuilder ph = new StringBuilder();
+        for (int i = 0; i < names.size(); i++) ph.append("?,");
+        ph.setLength(ph.length() - 1);
+        String insert = "INSERT INTO files (" + join(names)
+                + ") VALUES (" + ph + ")";
+        int idxId = c.getColumnIndex("_id");
+        int idxTaken = c.getColumnIndex("date_taken");
+        int idxModified = c.getColumnIndex("date_modified");
+        int idxName = c.getColumnIndex("_display_name");
+        int idxData = c.getColumnIndex("_data");
+        int idxBucket = c.getColumnIndex("bucket_id");
+        int idxType = c.getColumnIndex("media_type");
+        int idxW = c.getColumnIndex("width");
+        int idxH = c.getColumnIndex("height");
+        int idxO = c.getColumnIndex("orientation");
+        while (c.moveToNext()) {
+            Object[] args = new Object[names.size()];
+            for (int i = 0; i < COLS.length; i++) {
+                int ci = c.getColumnIndex(COLS[i]);
+                args[i] = (ci < 0 || c.isNull(ci)) ? null : c.getString(ci);
+            }
+            long id = idxId >= 0 ? c.getLong(idxId) : 0;
+            long taken = idxTaken >= 0 && !c.isNull(idxTaken)
+                    ? c.getLong(idxTaken) : 0;
+            long modified = idxModified >= 0 && !c.isNull(idxModified)
+                    ? c.getLong(idxModified) : 0;
+            int p = COLS.length;
+            args[p++] = id;                          // __id
+            args[p++] = id;                          // __absID
+            args[p++] = taken > 0 ? yearOf(taken) : 0;
+            args[p++] = taken;                       // __dateTaken
+            args[p++] = modified;                    // __dateModified
+            args[p++] = idxName >= 0 ? c.getString(idxName) : null;
+            args[p++] = idxData >= 0 ? c.getString(idxData) : null;
+            args[p++] = "external_primary";          // __volumeName
+            args[p++] = idxBucket >= 0 ? c.getLong(idxBucket) : 0;
+            args[p++] = idxType >= 0 ? c.getInt(idxType) : 0;
+            args[p++] = idxW >= 0 ? c.getInt(idxW) : 0;
+            args[p++] = idxH >= 0 ? c.getInt(idxH) : 0;
+            args[p++] = idxO >= 0 ? c.getInt(idxO) : 0;
+            args[p++] = idxType >= 0 ? c.getInt(idxType) : 0;
+            args[p++] = id;                          // sec_media_id
+            args[p++] = id;                          // media_id
+            args[p] = taken;                         // datetime
+            try { fresh.execSQL(insert, args); } catch (Exception ignored) {}
+        }
+    }
+
+    private void fillComputed(SQLiteDatabase fresh) {
+        // Numeric __ columns must be 0, not NULL: "x != 2" is NULL for
+        // NULL x and would drop every timeline row.
+        try {
+            fresh.execSQL("UPDATE files SET __deleteType=0, __storageType=0,"
+                + " __relativePath=relative_path,"
+                + " __dateAdded=COALESCE(CAST(date_added AS INTEGER),0),"
+                + " __size=COALESCE(CAST(_size AS INTEGER),0),"
+                + " __mimeType=mime_type,"
+                + " __latitude=CAST(latitude AS REAL),"
+                + " __longitude=CAST(longitude AS REAL),"
+                + " __isFavourite=COALESCE(CAST(is_favorite AS INTEGER),0),"
+                + " __ownerPackage=owner_package_name,"
+                + " __originPath=_data, __originTitle=_display_name,"
+                + " __albumID=COALESCE(CAST(bucket_id AS INTEGER),0),"
+                + " __albumName=bucket_display_name,"
+                + " __fileDuration=COALESCE(CAST(duration AS INTEGER),0),"
+                + " __secMediaId=COALESCE(CAST(_id AS INTEGER),0)");
+        } catch (Exception e) { Log.e(TAG, "fill __ cols failed", e); }
+    }
+
+    private void populateAlbums(SQLiteDatabase fresh) {
+        String cols = "(__bucketID, __absPath, __Title, folder_id,"
+            + " folder_name, default_cover_path, cover_path, album_order,"
+            + " album_count, __ishide, __dateModified, __albumLevel,"
+            + " __albumType, __volumeName)";
+        String select = "SELECT CAST(bucket_id AS INTEGER),"
+            + " '/storage/emulated/0/' || TRIM(COALESCE(relative_path,''),'/'),"
+            + " bucket_display_name, NULL, NULL, MAX(_data), MAX(_data),"
+            + " 0, COUNT(*), 0,"
+            + " MAX(COALESCE(CAST(date_modified AS INTEGER),0)),"
+            + " 0, 1, 'external_primary'"
+            + " FROM files WHERE bucket_id IS NOT NULL"
+            + " GROUP BY bucket_id, bucket_display_name";
+        for (String table : new String[]{"mxalbum", "album"}) {
+            try { fresh.execSQL("INSERT INTO " + table + " " + cols
+                    + " " + select); }
+            catch (Exception e) { Log.e(TAG, table + " populate failed", e); }
+        }
+    }
+
+    @Override
+    public Cursor query(Uri uri, String[] projection, String selection,
+                        String[] selectionArgs, String sortOrder) {
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        try {
+            if (path.contains("raw_sql")) {
+                if (selection == null || selection.trim().isEmpty()) {
+                    return safeCursor(projection);
+                }
+                return rawSql(selection, selectionArgs);
+            }
+            Uri target = mapPath(path);
+            if (target != null) {
+                Cursor c = getContext().getContentResolver().query(
+                        target, projection, selection, selectionArgs,
+                        sortOrder);
+                if (c != null) return materialise(c);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "query failed " + uri + " sel=" + selection, e);
+        }
+        return safeCursor(projection);
+    }
+
+    /** Copy a cursor fully (types preserved) and close the source. */
+    private static Cursor materialise(Cursor c) {
+        try {
+            String[] cols = c.getColumnNames();
+            MatrixCursor out = new MatrixCursor(cols, Math.max(c.getCount(), 0));
+            while (c.moveToNext()) {
+                Object[] row = new Object[cols.length];
+                for (int i = 0; i < cols.length; i++) {
+                    switch (c.getType(i)) {
+                        case Cursor.FIELD_TYPE_INTEGER:
+                            row[i] = c.getLong(i); break;
+                        case Cursor.FIELD_TYPE_FLOAT:
+                            row[i] = c.getDouble(i); break;
+                        case Cursor.FIELD_TYPE_BLOB:
+                            row[i] = c.getBlob(i); break;
+                        case Cursor.FIELD_TYPE_STRING:
+                            row[i] = c.getString(i); break;
+                        default:
+                            row[i] = null;
+                    }
+                }
+                out.addRow(row);
+            }
+            return out;
+        } finally {
+            c.close();
+        }
+    }
+
+    private static Cursor safeCursor(String[] projection) {
+        if (projection == null || projection.length == 0) {
+            return new MatrixCursor(new String[]{"_id"});
+        }
+        LinkedHashSet<String> seen = new LinkedHashSet<>();
+        for (String col : projection) {
+            if (col == null) continue;
+            String name = col.trim();
+            int as = name.toLowerCase().lastIndexOf(" as ");
+            if (as >= 0) name = name.substring(as + 4).trim();
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0) name = name.substring(dot + 1);
+            name = name.replaceAll("[^A-Za-z0-9_]", "");
+            if (!name.isEmpty()) seen.add(name);
+        }
+        if (seen.isEmpty()) return new MatrixCursor(new String[]{"_id"});
+        return new MatrixCursor(seen.toArray(new String[0]));
+    }
+
+    private static final Pattern NO_COL =
+            Pattern.compile("no such column: ([A-Za-z0-9_$.]+)");
+    private static final Pattern NO_TABLE =
+            Pattern.compile("no such table: ([A-Za-z0-9_$]+)");
+    private static final Pattern ALIAS = Pattern.compile(
+            "(?i)\\b(?:from|join)\\s+([A-Za-z_]\\w*)(?:\\s+(?:as\\s+)?"
+            + "([A-Za-z_]\\w*))?");
+
+    /** Execute raw SQL in-provider, materialising the result and
+     *  self-healing missing columns/tables between retries. */
+    private synchronized Cursor rawSql(String sql, String[] args) {
+        Map<String, String> aliases = new LinkedHashMap<>();
+        Matcher am = ALIAS.matcher(sql);
+        while (am.find()) {
+            aliases.put(am.group(1).toLowerCase(), am.group(1));
+            if (am.group(2) != null
+                    && !am.group(2).equalsIgnoreCase("where")
+                    && !am.group(2).equalsIgnoreCase("on")
+                    && !am.group(2).equalsIgnoreCase("left")
+                    && !am.group(2).equalsIgnoreCase("inner")
+                    && !am.group(2).equalsIgnoreCase("group")
+                    && !am.group(2).equalsIgnoreCase("order")) {
+                aliases.put(am.group(2).toLowerCase(), am.group(1));
+            }
+        }
+        for (int attempt = 0; attempt < 60; attempt++) {
+            Cursor c = null;
+            try {
+                c = mirror().rawQuery(sql, args);
+                return materialise(c);   // forces prepare/fill here
+            } catch (Exception e) {
+                if (c != null) { try { c.close(); } catch (Exception ignored) {} }
+                String msg = String.valueOf(e.getMessage());
+                if (!heal(msg, aliases)) {
+                    Log.e(TAG, "raw_sql failed: " + msg + " sql=" + sql);
+                    return safeCursor(parseSelectColumns(sql));
+                }
+            }
+        }
+        return safeCursor(parseSelectColumns(sql));
+    }
+
+    private boolean heal(String msg, Map<String, String> aliases) {
+        Matcher mc = NO_COL.matcher(msg);
+        if (mc.find()) {
+            String col = mc.group(1);
+            String table = "files";
+            int dot = col.lastIndexOf('.');
+            if (dot >= 0) {
+                String alias = col.substring(0, dot).toLowerCase();
+                col = col.substring(dot + 1);
+                if (aliases.containsKey(alias)) table = aliases.get(alias);
+            }
+            if (!col.matches("[A-Za-z_]\\w*")) return false;
+            String type = numericName(col) ? "INTEGER DEFAULT 0" : "TEXT";
+            // Try the resolved table first; if that fails (alias map
+            // wrong), fall back to every known table that lacks it.
+            try {
+                mirror().execSQL("ALTER TABLE " + table + " ADD COLUMN "
+                        + col + " " + type);
+                return true;
+            } catch (Exception ignored) {}
+            boolean healed = false;
+            for (String t : TABLES) {
+                try {
+                    mirror().execSQL("ALTER TABLE " + t + " ADD COLUMN "
+                            + col + " " + type);
+                    healed = true;
+                } catch (Exception ignored) {}
+            }
+            return healed;
+        }
+        Matcher mt = NO_TABLE.matcher(msg);
+        if (mt.find()) {
+            String t = mt.group(1);
+            if (!t.matches("[A-Za-z_]\\w*")) return false;
+            try {
+                mirror().execSQL("CREATE TABLE IF NOT EXISTS " + t
+                        + " (_id INTEGER DEFAULT 0,"
+                        + " sec_media_id INTEGER DEFAULT 0,"
+                        + " __id INTEGER DEFAULT 0,"
+                        + " __absID INTEGER DEFAULT 0)");
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static boolean numericName(String col) {
+        String c = col.toLowerCase();
+        return c.startsWith("is_") || c.startsWith("__is")
+                || c.endsWith("_id") || c.endsWith("id")
+                || c.contains("count") || c.contains("type")
+                || c.contains("time") || c.contains("date")
+                || c.contains("size") || c.contains("width")
+                || c.contains("height") || c.contains("duration")
+                || c.contains("order") || c.contains("level")
+                || c.contains("status") || c.contains("score")
+                || c.contains("group") || c.contains("hide")
+                || c.contains("favorite") || c.contains("favourite")
+                || c.contains("deleted") || c.contains("cloud")
+                || c.contains("year") || c.contains("orientation");
+    }
+
+    /** Best-effort output column names from a SELECT list, so a failed
+     *  query still returns a cursor shaped like the app expects. */
+    private static String[] parseSelectColumns(String sql) {
+        try {
+            Matcher m = Pattern.compile("(?is)select\\s+(.*?)\\s+from\\s")
+                    .matcher(sql);
+            if (!m.find()) return new String[]{"_id"};
+            List<String> cols = new ArrayList<>();
+            int depth = 0;
+            StringBuilder cur = new StringBuilder();
+            for (char ch : m.group(1).toCharArray()) {
+                if (ch == '(') depth++;
+                if (ch == ')') depth--;
+                if (ch == ',' && depth == 0) {
+                    cols.add(cur.toString());
+                    cur.setLength(0);
+                } else {
+                    cur.append(ch);
+                }
+            }
+            cols.add(cur.toString());
+            List<String> names = new ArrayList<>();
+            for (String col : cols) {
+                String s = col.trim();
+                Matcher as = Pattern.compile("(?is)\\bas\\s+([A-Za-z_]\\w*)$")
+                        .matcher(s);
+                if (as.find()) {
+                    names.add(as.group(1));
+                } else if (s.matches("[A-Za-z_]\\w*(\\.[A-Za-z_]\\w*)?")) {
+                    int dot = s.lastIndexOf('.');
+                    names.add(dot >= 0 ? s.substring(dot + 1) : s);
+                }
+            }
+            if (names.isEmpty()) return new String[]{"_id"};
+            return names.toArray(new String[0]);
+        } catch (Exception ignored) {
+            return new String[]{"_id"};
+        }
+    }
+
+    @Override
+    public Bundle call(String method, String arg, Bundle extras) {
+        return new Bundle();   // empty, never null
+    }
+
+    @Override
+    public ParcelFileDescriptor openFile(Uri uri, String mode)
+            throws FileNotFoundException {
+        Uri target = mapPath(uri.getPath() == null ? "" : uri.getPath());
+        if (target == null) throw new FileNotFoundException(String.valueOf(uri));
+        return getContext().getContentResolver().openFileDescriptor(target, mode);
+    }
+
+    private Uri mapPath(String path) {
+        if (path.startsWith("/images/media")) {
+            return Uri.parse("content://media/external/images/media"
+                    + path.substring("/images/media".length()));
+        }
+        if (path.startsWith("/video/media")) {
+            return Uri.parse("content://media/external/video/media"
+                    + path.substring("/video/media".length()));
+        }
+        if (path.startsWith("/files")) {
+            return Uri.parse("content://media/external/file"
+                    + path.substring("/files".length()));
+        }
+        if (path.startsWith("/media")) {
+            String rest = path.substring("/media".length());
+            if (rest.startsWith("/raw_sql")) return null;
+            return Uri.parse("content://media/external/file" + rest);
+        }
+        if (path.startsWith("/gallery/picker")) {
+            return Uri.parse("content://media/external/file");
+        }
+        return null;
+    }
+
+    @Override public String getType(Uri uri) {
+        return "vnd.android.cursor.dir/secmedia";
+    }
+
+    @Override
+    public Uri insert(Uri uri, ContentValues values) {
+        Uri target = mapPath(uri.getPath() == null ? "" : uri.getPath());
+        if (target == null) return null;
+        try {
+            return getContext().getContentResolver().insert(target, values);
+        } catch (Exception e) {
+            Log.e(TAG, "insert failed", e);
+            return null;
+        }
+    }
+
+    @Override
+    public int delete(Uri uri, String selection, String[] selectionArgs) {
+        Uri target = mapPath(uri.getPath() == null ? "" : uri.getPath());
+        if (target == null) return 0;
+        try {
+            return getContext().getContentResolver()
+                    .delete(target, selection, selectionArgs);
+        } catch (Exception e) {
+            Log.e(TAG, "delete failed", e);
+            return 0;
+        }
+    }
+
+    @Override
+    public int update(Uri uri, ContentValues values, String selection,
+                      String[] selectionArgs) {
+        Uri target = mapPath(uri.getPath() == null ? "" : uri.getPath());
+        if (target == null) return 0;
+        try {
+            return getContext().getContentResolver()
+                    .update(target, values, selection, selectionArgs);
+        } catch (Exception e) {
+            Log.e(TAG, "update failed", e);
+            return 0;
+        }
+    }
+
+    private static int yearOf(long ms) {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTimeInMillis(ms);
+        return cal.get(java.util.Calendar.YEAR);
+    }
+
+    private static String join(List<String> xs) {
+        StringBuilder sb = new StringBuilder();
+        for (String x : xs) sb.append(x).append(",");
+        sb.setLength(sb.length() - 1);
+        return sb.toString();
+    }
+}

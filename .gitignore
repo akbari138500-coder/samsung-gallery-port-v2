@@ -1,0 +1,15 @@
+work/
+*.apk
+*.jks
+gallery.apk
+decoded/
+built-decoded/
+unsigned.apk
+aligned.apk
+apktool.jar
+bt.zip
+build-tools/
+logcat*.txt
+smoke*.png
+ui-*.xml
+AUDIT-ci.md
