@@ -4,6 +4,7 @@ import android.content.ContentProvider;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.ContentValues;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -11,6 +12,8 @@ import android.database.sqlite.SQLiteStatement;
 import android.os.Build;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.util.Log;
@@ -258,10 +261,55 @@ public class SecMediaProvider extends ContentProvider {
         return sb.toString();
     }
 
+    private final Handler notifyHandler = new Handler(Looper.getMainLooper());
+    private final Runnable notifyRunnable = new Runnable() {
+        @Override public void run() { notifySecMedia(); }
+    };
+
     @Override public boolean onCreate() {
         // Lazy: providers are created before Application.onCreate and
         // before any permission grant; never query MediaStore here.
+        // But DO observe MediaStore: Gallery registers a
+        // ContentObserver on secmedia URIs and only refreshes its
+        // timeline dataset when the provider notifies. The port
+        // never notified, so a first-open empty dataset (permission
+        // not yet granted / media not yet scanned) stayed empty
+        // silently even after the grant - no error, no photos.
+        try {
+            ContentObserver observer = new ContentObserver(notifyHandler) {
+                @Override public void onChange(boolean selfChange, Uri uri) {
+                    synchronized (SecMediaProvider.this) {
+                        dbBuiltAt = 0;      // force mirror rebuild
+                        dbGeneration = -1;
+                    }
+                    notifyHandler.removeCallbacks(notifyRunnable);
+                    notifyHandler.postDelayed(notifyRunnable, 500);
+                }
+            };
+            for (Uri uri : new Uri[]{
+                    MediaStore.Files.getContentUri("external"),
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI}) {
+                getContext().getContentResolver()
+                        .registerContentObserver(uri, true, observer);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "MediaStore observer register failed", e);
+        }
         return true;
+    }
+
+    private void notifySecMedia() {
+        try {
+            for (String u : new String[]{
+                    "content://secmedia/media",
+                    "content://secmedia/media/raw_sql",
+                    "content://secmedia/gallery/picker",
+                    "content://sectrash/media"}) {
+                getContext().getContentResolver()
+                        .notifyChange(Uri.parse(u), null);
+            }
+        } catch (Exception ignored) {}
     }
 
     /** Build CREATE TABLE with provably unique column names. */
@@ -321,6 +369,7 @@ public class SecMediaProvider extends ContentProvider {
             }
         }
         List<Cursor> cursors = queryMedia();
+        int prevRows = dbRows;
         dbRows = 0;
         fresh.beginTransaction();
         try {
@@ -339,6 +388,10 @@ public class SecMediaProvider extends ContentProvider {
         }
         Log.i(TAG, "mirror built rows=" + dbRows + " perm=" + perm
                 + " gen=" + gen);
+        if (dbRows != prevRows) {
+            notifyHandler.removeCallbacks(notifyRunnable);
+            notifyHandler.postDelayed(notifyRunnable, 500);
+        }
         SQLiteDatabase old = db;
         db = fresh;
         dbBuiltAt = now;
@@ -549,7 +602,12 @@ public class SecMediaProvider extends ContentProvider {
                 if (selection == null || selection.trim().isEmpty()) {
                     return safeCursor(projection);
                 }
-                return rawSql(selection, selectionArgs);
+                Cursor rc = rawSql(selection, selectionArgs);
+                try {
+                    rc.setNotificationUri(getContext().getContentResolver(),
+                            Uri.parse("content://secmedia/media"));
+                } catch (Exception ignored) {}
+                return rc;
             }
             Uri target = mapPath(path);
             if (target != null) {
@@ -641,7 +699,12 @@ public class SecMediaProvider extends ContentProvider {
             Cursor c = null;
             try {
                 c = mirror().rawQuery(sql, args);
-                return materialise(c);   // forces prepare/fill here
+                Cursor out = materialise(c);   // forces prepare/fill here
+                // Silent-empty diagnosis: next bugreport shows which
+                // queries returned 0 rows (hash only, no SQL text).
+                Log.i(TAG, "raw_sql rows=" + out.getCount()
+                        + " sqlHash=" + sql.hashCode());
+                return out;
             } catch (Exception e) {
                 if (c != null) { try { c.close(); } catch (Exception ignored) {} }
                 String msg = String.valueOf(e.getMessage());

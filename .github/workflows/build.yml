@@ -134,6 +134,10 @@ jobs:
             adb push seed/Pictures/. /sdcard/Pictures/
             adb shell content call --uri content://media --method scan_volume --arg external_primary || true
             sleep 10
+            adb shell content update --uri content://media/external/images/media --bind owner_package_name:s:com.nothing.camera --bind width:i:4000 --bind height:i:3000 --bind date_taken:l:1764500000000 || true
+            adb shell content query --uri content://media/external/images/media --projection _display_name:owner_package_name:date_taken:width:height > mediastore-owner.txt || true
+            cat mediastore-owner.txt
+            OWN=$(grep -c "owner_package_name=com.nothing.camera" mediastore-owner.txt || true); echo "owner_package_name=com.nothing.camera rows=$OWN (real-camera mimic)"
             adb shell content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:bucket_display_name > mediastore-images.txt || true
             cat mediastore-images.txt
             SEEDED=$(grep -c "^Row:" mediastore-images.txt || true); echo "MediaStore images seeded=$SEEDED"; test "$SEEDED" -ge 20
@@ -159,6 +163,9 @@ jobs:
             if grep -q "No pictures or videos" ui2-target${{ matrix.target_sdk }}.xml; then echo "FAIL: timeline empty after relaunch (mirror regression)"; grep -i -A 10 "mirror fill failed" logcat2-target${{ matrix.target_sdk }}.txt || true; exit 1; fi
             echo "OK: timeline not empty after relaunch"
             grep -i "mirror built rows=" logcat2-target${{ matrix.target_sdk }}.txt | tail -3 || true
+            grep "ClusterFactory" logcat2-target${{ matrix.target_sdk }}.txt | tail -2 || true
+            grep -q "ClusteredItem=20,Total=20" logcat2-target${{ matrix.target_sdk }}.txt || { echo "FAIL: Gallery timeline dataset total != 20"; grep "ClusterFactory" logcat2-target${{ matrix.target_sdk }}.txt || true; exit 1; }
+            echo "OK: Gallery timeline dataset Total=20"
             adb shell content query --uri content://secmedia/media/raw_sql --where "'SELECT COUNT(*) AS c FROM files'" > secmedia-count.txt || true
             cat secmedia-count.txt
             TOTAL=$(grep -o "c=[0-9]*" secmedia-count.txt | head -1 | cut -d= -f2); echo "secmedia files total=$TOTAL (seeded 20)"; test -n "$TOTAL" && test "$TOTAL" -ge 20
@@ -195,6 +202,7 @@ jobs:
             ui2-target${{ matrix.target_sdk }}.xml
             AUDIT-ci.md
             mediastore-images.txt
+            mediastore-owner.txt
             secmedia-count.txt
             secmedia-camera.txt
             secmedia-albums.txt
