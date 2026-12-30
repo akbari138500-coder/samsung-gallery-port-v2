@@ -327,7 +327,7 @@ public class SecMediaProvider extends ContentProvider {
         // Numeric __ columns must be 0, not NULL: "x != 2" is NULL for
         // NULL x and would drop every timeline row.
         try {
-            fresh.execSQL("UPDATE files SET __deleteType=0, __storageType=0,"
+            fresh.execSQL("UPDATE files SET datetime=COALESCE(NULLIF(CAST(datetime AS INTEGER),0),CAST(date_modified AS INTEGER)*1000,CAST(date_added AS INTEGER)*1000), __dateTaken=datetime, __deleteType=0, __storageType=0,"
                 + " __relativePath=relative_path,"
                 + " __dateAdded=COALESCE(CAST(date_added AS INTEGER),0),"
                 + " __size=COALESCE(CAST(_size AS INTEGER),0),"
