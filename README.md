@@ -166,11 +166,12 @@ thumbfix. Root causes, all in the decode path, none in the dataset
   never populated, so `getMediaId()` was 0 for every item.
 Primary root cause, found from CI logcat once the seeds were
 colourful and the screenshot was pixel-checked: `__storageType`
-was 0 = `StorageType.None` (Local is 1), so no loader in the
+was 0 = `StorageType.None` (Local is 1; Samsung selects
+`A.is_cloud AS __storageType`, so `is_cloud` must be 1), so no loader in the
 thumbnail chain supported any item; requests fell through to
 `StreamThumbnailLoaderImpl`, logged "is not supported", and the
 grey placeholder showed. The first thumbfix patched a loader that
-was never invoked. `__storageType` is now 1.
+was never invoked. `is_cloud`/`__storageType` are now 1.
 Fix: `LocalThumbnailLoaderImpl.getThumbnail()` calls
 `SecMediaProvider.decodeThumbById(item, path, null, targetSize)`
 first - image, video and album cover alike. It reads

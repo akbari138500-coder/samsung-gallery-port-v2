@@ -191,6 +191,9 @@ jobs:
             CAM=$(grep "b=Camera" secmedia-camera.txt | grep -o "c=[0-9]*" | head -1 | cut -d= -f2); echo "secmedia Camera bucket=$CAM (seeded 12)"; test -n "$CAM" && test "$CAM" -ge 12
             adb shell content query --uri content://secmedia/media/raw_sql --where "'SELECT owner_package_name AS o, COUNT(*) AS c FROM files GROUP BY owner_package_name'" > secmedia-owner.txt || true
             cat secmedia-owner.txt
+            adb shell content query --uri content://secmedia/media/raw_sql --where "'SELECT is_cloud AS s, COUNT(*) AS c FROM files GROUP BY is_cloud'" > secmedia-storage.txt || true
+            cat secmedia-storage.txt
+            grep -q "s=1" secmedia-storage.txt || { echo "FAIL: is_cloud != 1 (StorageType.Local) - thumbnail chain will reject every item"; exit 1; }
             adb shell content query --uri content://secmedia/media/raw_sql --where "'SELECT COUNT(*) AS c FROM mxalbum'" > secmedia-albums.txt || true
             cat secmedia-albums.txt
             ALB=$(grep -o "c=[0-9]*" secmedia-albums.txt | head -1 | cut -d= -f2); echo "secmedia albums=$ALB"; test -n "$ALB" && test "$ALB" -ge 2
@@ -243,3 +246,4 @@ jobs:
             secmedia-camera.txt
             secmedia-albums.txt
             secmedia-owner.txt
+            secmedia-storage.txt

@@ -88,7 +88,7 @@ public class SecMediaProvider extends ContentProvider {
         "media_id INTEGER DEFAULT 0", "group_type INTEGER DEFAULT 0",
         "group_id INTEGER DEFAULT 0", "burst_group_id INTEGER DEFAULT 0",
         "best_image INTEGER DEFAULT 0", "is_hide INTEGER DEFAULT 0",
-        "is_cloud INTEGER DEFAULT 0", "cloud_original_size INTEGER DEFAULT 0",
+        "is_cloud INTEGER DEFAULT 1", "cloud_original_size INTEGER DEFAULT 0",
         "cloud_thumb_path TEXT", "sec_media_id INTEGER DEFAULT 0",
         "sef_file_type INTEGER DEFAULT 0", "revitalized_type INTEGER DEFAULT 0",
         "revitalized_path TEXT", "recent_primary INTEGER DEFAULT 0",
@@ -874,9 +874,13 @@ public class SecMediaProvider extends ContentProvider {
         // alike, before and after the first thumbfix, which patched
         // a loader that was never invoked. CI logcat 2026-12-30:
         // StreamThumbnailLoader "is not supported" x20, zero
-        // LocalThumbnailLoader decode attempts.
+        // LocalThumbnailLoader decode attempts. The column Samsung
+        // actually selects is is_cloud (AbsSecFilesTable
+        // .addProjectionCloud: "A.is_cloud AS __storageType";
+        // is_cloud stores the StorageType enum: 1=Local, 2=Cloud,
+        // 3=LocalCloud), so is_cloud must be 1, not 0.
         try {
-            fresh.execSQL("UPDATE files SET datetime=COALESCE(NULLIF(CAST(datetime AS INTEGER),0),CAST(date_modified AS INTEGER)*1000,CAST(date_added AS INTEGER)*1000), __dateTaken=datetime, __deleteType=0, __storageType=1,"
+            fresh.execSQL("UPDATE files SET datetime=COALESCE(NULLIF(CAST(datetime AS INTEGER),0),CAST(date_modified AS INTEGER)*1000,CAST(date_added AS INTEGER)*1000), __dateTaken=datetime, __deleteType=0, __storageType=1, is_cloud=1,"
                 + " __relativePath=relative_path,"
                 + " __dateAdded=COALESCE(CAST(date_added AS INTEGER),0),"
                 + " __size=COALESCE(CAST(_size AS INTEGER),0),"
