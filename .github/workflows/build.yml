@@ -65,7 +65,7 @@ jobs:
         run: |
           java -jar apktool.jar d -f -r -o built-decoded SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk
           python3 tools/closure.py built-decoded
-      - name: Seed test media (real-library shape: DCIM/Pictures JPEGs with XMP)
+      - name: Seed test media DCIM Pictures JPEGs with XMP
         run: |
           python3 - <<'PY'
           import base64, os, struct, zlib
