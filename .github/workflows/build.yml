@@ -56,6 +56,7 @@ jobs:
             --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
             --out SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk aligned.apk
           ls -lh SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk
+          echo "APK_BYTES=$(stat -c%s SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk)"
           ./build-tools/apksigner verify --print-certs SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk | grep -i 'SHA-256' || true
           ./build-tools/apksigner verify --verbose SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk
           ./build-tools/aapt2 dump badging SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk | head -5
@@ -122,7 +123,6 @@ jobs:
             adb shell monkey -p com.sec.android.gallery3d -c android.intent.category.LAUNCHER 1
             sleep 15
             adb exec-out screencap -p > smoke2-target${{ matrix.target_sdk }}.png
-            smoke3-target${{ matrix.target_sdk }}.png
             adb shell uiautomator dump /sdcard/ui2.xml >/dev/null 2>&1 || true
             adb pull /sdcard/ui2.xml ui2-target${{ matrix.target_sdk }}.xml || true
             adb logcat -d > logcat2-target${{ matrix.target_sdk }}.txt
