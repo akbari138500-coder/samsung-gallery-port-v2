@@ -188,7 +188,10 @@ public class SecMediaProvider extends ContentProvider {
             + " __height INTEGER DEFAULT 0)",
         "CREATE TABLE log (_id INTEGER PRIMARY KEY,"
             + " __category INTEGER DEFAULT 0, __timestamp TEXT, hash TEXT,"
-            + " volume TEXT, __log TEXT)"
+            + " volume TEXT, __log TEXT)",
+        "CREATE INDEX datetime_id_idx ON files (datetime, _id)",
+        "CREATE INDEX bucket_id_idx ON files (bucket_id)",
+        "CREATE INDEX media_type_idx ON files (media_type)"
     };
 
     private static final String[] TABLES = {
@@ -476,6 +479,17 @@ public class SecMediaProvider extends ContentProvider {
     }
 
     private boolean heal(String msg, Map<String, String> aliases) {
+        Matcher mi = Pattern.compile("no such index: ([A-Za-z0-9_$]+)")
+                .matcher(msg);
+        if (mi.find()) {
+            String idx = mi.group(1);
+            if (!idx.matches("[A-Za-z_]\\w*")) return false;
+            try {
+                mirror().execSQL("CREATE INDEX IF NOT EXISTS " + idx
+                        + " ON files (datetime, _id)");
+                return true;
+            } catch (Exception ignored) { return false; }
+        }
         Matcher mc = NO_COL.matcher(msg);
         if (mc.find()) {
             String col = mc.group(1);

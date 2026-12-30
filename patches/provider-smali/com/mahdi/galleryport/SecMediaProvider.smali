@@ -863,7 +863,7 @@
     sput-object v0, Lcom/mahdi/galleryport/SecMediaProvider;->DUNDER_COLS:[Ljava/lang/String;
 
     .line 144
-    const/16 v0, 0x18
+    const/16 v0, 0x1b
 
     new-array v0, v0, [Ljava/lang/String;
 
@@ -964,6 +964,24 @@
     const-string v23, "CREATE TABLE log (_id INTEGER PRIMARY KEY, __category INTEGER DEFAULT 0, __timestamp TEXT, hash TEXT, volume TEXT, __log TEXT)"
 
     const/16 v24, 0x17
+
+    aput-object v23, v0, v24
+
+    const-string v23, "CREATE INDEX datetime_id_idx ON files (datetime, _id)"
+
+    const/16 v24, 0x18
+
+    aput-object v23, v0, v24
+
+    const-string v23, "CREATE INDEX bucket_id_idx ON files (bucket_id)"
+
+    const/16 v24, 0x19
+
+    aput-object v23, v0, v24
+
+    const-string v23, "CREATE INDEX media_type_idx ON files (media_type)"
+
+    const/16 v24, 0x1a
 
     aput-object v23, v0, v24
 

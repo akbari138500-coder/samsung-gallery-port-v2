@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target_sdk: [27, 28]
+        target_sdk: [27, 28, 34]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -98,7 +98,10 @@ jobs:
             adb shell mkdir -p /sdcard/Pictures
             adb push smoke1.png /sdcard/Pictures/smoke1.png
             adb push smoke2.png /sdcard/Pictures/smoke2.png
-            adb shell cmd content call --uri content://media --method scan_volume --arg external_primary || true
+            adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/smoke1.png || true
+            adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/smoke2.png || true
+            adb shell content insert --uri content://media/external/images/media --bind _data:s:/sdcard/Pictures/smoke1.png --bind mime_type:s:image/png --bind _display_name:s:smoke1.png || true
+            adb shell content insert --uri content://media/external/images/media --bind _data:s:/sdcard/Pictures/smoke2.png --bind mime_type:s:image/png --bind _display_name:s:smoke2.png || true
             sleep 5
             adb logcat -c
             adb shell monkey -p com.sec.android.gallery3d -c android.intent.category.LAUNCHER 1
@@ -107,7 +110,7 @@ jobs:
             adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
             adb pull /sdcard/ui.xml ui-target${{ matrix.target_sdk }}.xml || true
             adb logcat -d > logcat-target${{ matrix.target_sdk }}.txt
-            PID=$(adb shell pidof com.sec.android.gallery3d || true)
+            PID=$(adb shell ps -A | grep com.sec.android.gallery3d | head -1 | awk '{print $2}')
             echo "pid=$PID"
             grep -i "SecMediaProvider" logcat-target${{ matrix.target_sdk }}.txt | head -20 || true
             if [ -z "$PID" ]; then echo "FAIL: process dead after launch"; grep -A 40 "FATAL EXCEPTION" logcat-target${{ matrix.target_sdk }}.txt || tail -100 logcat-target${{ matrix.target_sdk }}.txt; exit 1; fi
@@ -117,8 +120,9 @@ jobs:
             sleep 15
             adb exec-out screencap -p > smoke2-target${{ matrix.target_sdk }}.png
             adb logcat -d > logcat2-target${{ matrix.target_sdk }}.txt
-            PID2=$(adb shell pidof com.sec.android.gallery3d || true)
+            PID2=$(adb shell ps -A | grep com.sec.android.gallery3d | head -1 | awk '{print $2}')
             if [ -z "$PID2" ]; then echo "FAIL: process dead after relaunch"; grep -A 40 "FATAL EXCEPTION" logcat2-target${{ matrix.target_sdk }}.txt || true; exit 1; fi
+            grep -o "No pictures or videos" ui-target${{ matrix.target_sdk }}.xml && echo "WARN: timeline empty (seeded media not shown)" || echo "OK: timeline not empty"
             echo "OK: alive after launch+relaunch, pid $PID2"
       - uses: actions/upload-artifact@v4
         if: always()
