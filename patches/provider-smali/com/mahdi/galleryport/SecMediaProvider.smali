@@ -611,7 +611,7 @@
 
     aput-object v23, v0, v17
 
-    const-string v23, "__storageType INTEGER DEFAULT 0"
+    const-string v23, "__storageType INTEGER DEFAULT 1"
 
     aput-object v23, v0, v18
 
@@ -1142,10 +1142,10 @@
 
     sput-object v0, Lcom/mahdi/galleryport/SecMediaProvider;->thumbUriCache:Ljava/util/concurrent/ConcurrentHashMap;
 
-    .line 1007
+    .line 1018
     nop
 
-    .line 1008
+    .line 1019
     const-string v0, "no such column: ([A-Za-z0-9_$.]+)"
 
     invoke-static {v0}, Ljava/util/regex/Pattern;->compile(Ljava/lang/String;)Ljava/util/regex/Pattern;
@@ -1154,10 +1154,10 @@
 
     sput-object v0, Lcom/mahdi/galleryport/SecMediaProvider;->NO_COL:Ljava/util/regex/Pattern;
 
-    .line 1009
+    .line 1020
     nop
 
-    .line 1010
+    .line 1021
     const-string v0, "no such table: ([A-Za-z0-9_$]+)"
 
     invoke-static {v0}, Ljava/util/regex/Pattern;->compile(Ljava/lang/String;)Ljava/util/regex/Pattern;
@@ -1166,7 +1166,7 @@
 
     sput-object v0, Lcom/mahdi/galleryport/SecMediaProvider;->NO_TABLE:Ljava/util/regex/Pattern;
 
-    .line 1011
+    .line 1022
     const-string v0, "(?i)\\b(?:from|join)\\s+([A-Za-z_]\\w*)(?:\\s+(?:as\\s+)?([A-Za-z_]\\w*))?"
 
     invoke-static {v0}, Ljava/util/regex/Pattern;->compile(Ljava/lang/String;)Ljava/util/regex/Pattern;
@@ -2507,20 +2507,20 @@
 .method private fillComputed(Landroid/database/sqlite/SQLiteDatabase;)V
     .registers 4
 
-    .line 868
+    .line 879
     :try_start_0
-    const-string v0, "UPDATE files SET datetime=COALESCE(NULLIF(CAST(datetime AS INTEGER),0),CAST(date_modified AS INTEGER)*1000,CAST(date_added AS INTEGER)*1000), __dateTaken=datetime, __deleteType=0, __storageType=0, __relativePath=relative_path, __dateAdded=COALESCE(CAST(date_added AS INTEGER),0), __size=COALESCE(CAST(_size AS INTEGER),0), __mimeType=mime_type, __latitude=CAST(latitude AS REAL), __longitude=CAST(longitude AS REAL), __isFavourite=COALESCE(CAST(is_favorite AS INTEGER),0), __ownerPackage=owner_package_name, __originPath=_data, __originTitle=_display_name, thumb_path=COALESCE(thumb_path,_data), cover_path=COALESCE(cover_path,_data), __albumID=COALESCE(CAST(bucket_id AS INTEGER),0), __albumName=bucket_display_name, __fileDuration=COALESCE(CAST(duration AS INTEGER),0), __secMediaId=COALESCE(CAST(_id AS INTEGER),0)"
+    const-string v0, "UPDATE files SET datetime=COALESCE(NULLIF(CAST(datetime AS INTEGER),0),CAST(date_modified AS INTEGER)*1000,CAST(date_added AS INTEGER)*1000), __dateTaken=datetime, __deleteType=0, __storageType=1, __relativePath=relative_path, __dateAdded=COALESCE(CAST(date_added AS INTEGER),0), __size=COALESCE(CAST(_size AS INTEGER),0), __mimeType=mime_type, __latitude=CAST(latitude AS REAL), __longitude=CAST(longitude AS REAL), __isFavourite=COALESCE(CAST(is_favorite AS INTEGER),0), __ownerPackage=owner_package_name, __originPath=_data, __originTitle=_display_name, thumb_path=COALESCE(thumb_path,_data), cover_path=COALESCE(cover_path,_data), __albumID=COALESCE(CAST(bucket_id AS INTEGER),0), __albumName=bucket_display_name, __fileDuration=COALESCE(CAST(duration AS INTEGER),0), __secMediaId=COALESCE(CAST(_id AS INTEGER),0)"
 
     invoke-virtual {p1, v0}, Landroid/database/sqlite/SQLiteDatabase;->execSQL(Ljava/lang/String;)V
 
-    .line 883
+    .line 894
     const-string v0, "UPDATE files SET __year=CAST(strftime(\'%Y\', datetime/1000, \'unixepoch\', \'localtime\') AS INTEGER) WHERE (__year IS NULL OR __year=0) AND datetime>0"
 
     invoke-virtual {p1, v0}, Landroid/database/sqlite/SQLiteDatabase;->execSQL(Ljava/lang/String;)V
     :try_end_a
     .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_a} :catch_b
 
-    .line 884
+    .line 895
     goto :goto_13
 
     :catch_b
@@ -2532,7 +2532,7 @@
 
     invoke-static {v0, v1, p1}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
 
-    .line 885
+    .line 896
     :goto_13
     return-void
 .end method
@@ -2550,7 +2550,7 @@
         }
     .end annotation
 
-    .line 1055
+    .line 1066
     const-string v0, " "
 
     const-string v1, " ADD COLUMN "
@@ -2563,12 +2563,12 @@
 
     move-result-object v3
 
-    .line 1056
+    .line 1067
     invoke-virtual {v3, p1}, Ljava/util/regex/Pattern;->matcher(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;
 
     move-result-object v3
 
-    .line 1057
+    .line 1068
     invoke-virtual {v3}, Ljava/util/regex/Matcher;->find()Z
 
     move-result v4
@@ -2581,12 +2581,12 @@
 
     if-eqz v4, :cond_48
 
-    .line 1058
+    .line 1069
     invoke-virtual {v3, v7}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object p1
 
-    .line 1059
+    .line 1070
     invoke-virtual {p1, v5}, Ljava/lang/String;->matches(Ljava/lang/String;)Z
 
     move-result p2
@@ -2595,7 +2595,7 @@
 
     return v6
 
-    .line 1061
+    .line 1072
     :cond_25
     :try_start_25
     invoke-direct {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->mirror()Landroid/database/sqlite/SQLiteDatabase;
@@ -2630,16 +2630,16 @@
     :try_end_45
     .catch Ljava/lang/Exception; {:try_start_25 .. :try_end_45} :catch_46
 
-    .line 1063
+    .line 1074
     return v7
 
-    .line 1064
+    .line 1075
     :catch_46
     move-exception p1
 
     return v6
 
-    .line 1066
+    .line 1077
     :cond_48
     sget-object v3, Lcom/mahdi/galleryport/SecMediaProvider;->NO_COL:Ljava/util/regex/Pattern;
 
@@ -2647,34 +2647,34 @@
 
     move-result-object v3
 
-    .line 1067
+    .line 1078
     invoke-virtual {v3}, Ljava/util/regex/Matcher;->find()Z
 
     move-result v4
 
     if-eqz v4, :cond_f2
 
-    .line 1068
+    .line 1079
     invoke-virtual {v3, v7}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object p1
 
-    .line 1069
+    .line 1080
     nop
 
-    .line 1070
+    .line 1081
     const/16 v3, 0x2e
 
     invoke-virtual {p1, v3}, Ljava/lang/String;->lastIndexOf(I)I
 
     move-result v3
 
-    .line 1071
+    .line 1082
     const-string v4, "files"
 
     if-ltz v3, :cond_7d
 
-    .line 1072
+    .line 1083
     invoke-virtual {p1, v6, v3}, Ljava/lang/String;->substring(II)Ljava/lang/String;
 
     move-result-object v8
@@ -2683,14 +2683,14 @@
 
     move-result-object v8
 
-    .line 1073
+    .line 1084
     add-int/2addr v3, v7
 
     invoke-virtual {p1, v3}, Ljava/lang/String;->substring(I)Ljava/lang/String;
 
     move-result-object p1
 
-    .line 1074
+    .line 1085
     invoke-interface {p2, v8}, Ljava/util/Map;->containsKey(Ljava/lang/Object;)Z
 
     move-result v3
@@ -2705,7 +2705,7 @@
 
     check-cast v4, Ljava/lang/String;
 
-    .line 1076
+    .line 1087
     :cond_7d
     invoke-virtual {p1, v5}, Ljava/lang/String;->matches(Ljava/lang/String;)Z
 
@@ -2715,7 +2715,7 @@
 
     return v6
 
-    .line 1077
+    .line 1088
     :cond_84
     invoke-static {p1}, Lcom/mahdi/galleryport/SecMediaProvider;->numericName(Ljava/lang/String;)Z
 
@@ -2730,7 +2730,7 @@
     :cond_8d
     const-string p2, "TEXT"
 
-    .line 1081
+    .line 1092
     :goto_8f
     :try_start_8f
     invoke-direct {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->mirror()Landroid/database/sqlite/SQLiteDatabase;
@@ -2773,17 +2773,17 @@
     :try_end_b7
     .catch Ljava/lang/Exception; {:try_start_8f .. :try_end_b7} :catch_b8
 
-    .line 1083
+    .line 1094
     return v7
 
-    .line 1084
+    .line 1095
     :catch_b8
     move-exception v3
 
-    .line 1085
+    .line 1096
     nop
 
-    .line 1086
+    .line 1097
     sget-object v3, Lcom/mahdi/galleryport/SecMediaProvider;->TABLES:[Ljava/lang/String;
 
     array-length v4, v3
@@ -2795,7 +2795,7 @@
 
     aget-object v8, v3, v6
 
-    .line 1088
+    .line 1099
     :try_start_c2
     invoke-direct {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->mirror()Landroid/database/sqlite/SQLiteDatabase;
 
@@ -2837,10 +2837,10 @@
     :try_end_ea
     .catch Ljava/lang/Exception; {:try_start_c2 .. :try_end_ea} :catch_ed
 
-    .line 1090
+    .line 1101
     nop
 
-    .line 1091
+    .line 1102
     const/4 v5, 0x1
 
     goto :goto_ee
@@ -2848,17 +2848,17 @@
     :catch_ed
     move-exception v8
 
-    .line 1086
+    .line 1097
     :goto_ee
     add-int/lit8 v6, v6, 0x1
 
     goto :goto_be
 
-    .line 1093
+    .line 1104
     :cond_f1
     return v5
 
-    .line 1095
+    .line 1106
     :cond_f2
     sget-object p2, Lcom/mahdi/galleryport/SecMediaProvider;->NO_TABLE:Ljava/util/regex/Pattern;
 
@@ -2866,19 +2866,19 @@
 
     move-result-object p1
 
-    .line 1096
+    .line 1107
     invoke-virtual {p1}, Ljava/util/regex/Matcher;->find()Z
 
     move-result p2
 
     if-eqz p2, :cond_12c
 
-    .line 1097
+    .line 1108
     invoke-virtual {p1, v7}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object p1
 
-    .line 1098
+    .line 1109
     invoke-virtual {p1, v5}, Ljava/lang/String;->matches(Ljava/lang/String;)Z
 
     move-result p2
@@ -2887,7 +2887,7 @@
 
     return v6
 
-    .line 1100
+    .line 1111
     :cond_109
     :try_start_109
     invoke-direct {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->mirror()Landroid/database/sqlite/SQLiteDatabase;
@@ -2922,17 +2922,17 @@
     :try_end_129
     .catch Ljava/lang/Exception; {:try_start_109 .. :try_end_129} :catch_12a
 
-    .line 1105
+    .line 1116
     return v7
 
-    .line 1106
+    .line 1117
     :catch_12a
     move-exception p1
 
-    .line 1107
+    .line 1118
     return v6
 
-    .line 1110
+    .line 1121
     :cond_12c
     return v6
 .end method
@@ -4119,12 +4119,12 @@
         }
     .end annotation
 
-    .line 1256
+    .line 1267
     new-instance v0, Ljava/lang/StringBuilder;
 
     invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
 
-    .line 1257
+    .line 1268
     invoke-interface {p0}, Ljava/util/List;->iterator()Ljava/util/Iterator;
 
     move-result-object p0
@@ -4152,7 +4152,7 @@
 
     goto :goto_9
 
-    .line 1258
+    .line 1269
     :cond_1f
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->length()I
 
@@ -4162,7 +4162,7 @@
 
     invoke-virtual {v0, p0}, Ljava/lang/StringBuilder;->setLength(I)V
 
-    .line 1259
+    .line 1270
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
 
     move-result-object p0
@@ -4233,7 +4233,7 @@
 .method private mapPath(Ljava/lang/String;)Landroid/net/Uri;
     .registers 6
 
-    .line 1183
+    .line 1194
     const-string v0, "/images/media"
 
     invoke-virtual {p1, v0}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
@@ -4242,7 +4242,7 @@
 
     if-eqz v1, :cond_28
 
-    .line 1184
+    .line 1195
     new-instance v1, Ljava/lang/StringBuilder;
 
     invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
@@ -4253,7 +4253,7 @@
 
     move-result-object v1
 
-    .line 1185
+    .line 1196
     invoke-virtual {v0}, Ljava/lang/String;->length()I
 
     move-result v0
@@ -4270,14 +4270,14 @@
 
     move-result-object p1
 
-    .line 1184
+    .line 1195
     invoke-static {p1}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
 
     move-result-object p1
 
     return-object p1
 
-    .line 1187
+    .line 1198
     :cond_28
     const-string v0, "/video/media"
 
@@ -4287,7 +4287,7 @@
 
     if-eqz v1, :cond_50
 
-    .line 1188
+    .line 1199
     new-instance v1, Ljava/lang/StringBuilder;
 
     invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
@@ -4298,7 +4298,7 @@
 
     move-result-object v1
 
-    .line 1189
+    .line 1200
     invoke-virtual {v0}, Ljava/lang/String;->length()I
 
     move-result v0
@@ -4315,14 +4315,14 @@
 
     move-result-object p1
 
-    .line 1188
+    .line 1199
     invoke-static {p1}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
 
     move-result-object p1
 
     return-object p1
 
-    .line 1191
+    .line 1202
     :cond_50
     const-string v0, "/files"
 
@@ -4334,7 +4334,7 @@
 
     if-eqz v1, :cond_78
 
-    .line 1192
+    .line 1203
     new-instance v1, Ljava/lang/StringBuilder;
 
     invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
@@ -4343,7 +4343,7 @@
 
     move-result-object v1
 
-    .line 1193
+    .line 1204
     invoke-virtual {v0}, Ljava/lang/String;->length()I
 
     move-result v0
@@ -4360,14 +4360,14 @@
 
     move-result-object p1
 
-    .line 1192
+    .line 1203
     invoke-static {p1}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
 
     move-result-object p1
 
     return-object p1
 
-    .line 1195
+    .line 1206
     :cond_78
     const-string v0, "/media"
 
@@ -4379,7 +4379,7 @@
 
     if-eqz v1, :cond_a8
 
-    .line 1196
+    .line 1207
     invoke-virtual {v0}, Ljava/lang/String;->length()I
 
     move-result v0
@@ -4388,7 +4388,7 @@
 
     move-result-object p1
 
-    .line 1197
+    .line 1208
     const-string v0, "/raw_sql"
 
     invoke-virtual {p1, v0}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
@@ -4399,7 +4399,7 @@
 
     return-object v3
 
-    .line 1198
+    .line 1209
     :cond_92
     new-instance v0, Ljava/lang/StringBuilder;
 
@@ -4423,7 +4423,7 @@
 
     return-object p1
 
-    .line 1200
+    .line 1211
     :cond_a8
     const-string v0, "/gallery/picker"
 
@@ -4433,14 +4433,14 @@
 
     if-eqz p1, :cond_b5
 
-    .line 1201
+    .line 1212
     invoke-static {v2}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
 
     move-result-object p1
 
     return-object p1
 
-    .line 1203
+    .line 1214
     :cond_b5
     return-object v3
 .end method
@@ -4448,13 +4448,13 @@
 .method private static materialise(Landroid/database/Cursor;)Landroid/database/Cursor;
     .registers 8
 
-    .line 962
+    .line 973
     :try_start_0
     invoke-interface {p0}, Landroid/database/Cursor;->getColumnNames()[Ljava/lang/String;
 
     move-result-object v0
 
-    .line 963
+    .line 974
     new-instance v1, Landroid/database/MatrixCursor;
 
     invoke-interface {p0}, Landroid/database/Cursor;->getCount()I
@@ -4469,7 +4469,7 @@
 
     invoke-direct {v1, v0, v2}, Landroid/database/MatrixCursor;-><init>([Ljava/lang/String;I)V
 
-    .line 964
+    .line 975
     :goto_12
     invoke-interface {p0}, Landroid/database/Cursor;->moveToNext()Z
 
@@ -4477,12 +4477,12 @@
 
     if-eqz v2, :cond_54
 
-    .line 965
+    .line 976
     array-length v2, v0
 
     new-array v2, v2, [Ljava/lang/Object;
 
-    .line 966
+    .line 977
     const/4 v4, 0x0
 
     :goto_1c
@@ -4490,21 +4490,21 @@
 
     if-ge v4, v5, :cond_50
 
-    .line 967
+    .line 978
     invoke-interface {p0, v4}, Landroid/database/Cursor;->getType(I)I
 
     move-result v5
 
     packed-switch v5, :pswitch_data_60
 
-    .line 977
+    .line 988
     const/4 v5, 0x0
 
     aput-object v5, v2, v4
 
     goto :goto_4d
 
-    .line 973
+    .line 984
     :pswitch_2a
     invoke-interface {p0, v4}, Landroid/database/Cursor;->getBlob(I)[B
 
@@ -4514,7 +4514,7 @@
 
     goto :goto_4d
 
-    .line 975
+    .line 986
     :pswitch_31
     invoke-interface {p0, v4}, Landroid/database/Cursor;->getString(I)Ljava/lang/String;
 
@@ -4524,7 +4524,7 @@
 
     goto :goto_4d
 
-    .line 971
+    .line 982
     :pswitch_38
     invoke-interface {p0, v4}, Landroid/database/Cursor;->getDouble(I)D
 
@@ -4538,7 +4538,7 @@
 
     goto :goto_4d
 
-    .line 969
+    .line 980
     :pswitch_43
     invoke-interface {p0, v4}, Landroid/database/Cursor;->getLong(I)J
 
@@ -4550,38 +4550,38 @@
 
     aput-object v5, v2, v4
 
-    .line 966
+    .line 977
     :goto_4d
     add-int/lit8 v4, v4, 0x1
 
     goto :goto_1c
 
-    .line 980
+    .line 991
     :cond_50
     invoke-virtual {v1, v2}, Landroid/database/MatrixCursor;->addRow([Ljava/lang/Object;)V
     :try_end_53
     .catchall {:try_start_0 .. :try_end_53} :catchall_59
 
-    .line 981
+    .line 992
     goto :goto_12
 
-    .line 982
+    .line 993
     :cond_54
     nop
 
-    .line 984
+    .line 995
     invoke-interface {p0}, Landroid/database/Cursor;->close()V
 
-    .line 982
+    .line 993
     return-object v1
 
-    .line 984
+    .line 995
     :catchall_59
     move-exception v0
 
     invoke-interface {p0}, Landroid/database/Cursor;->close()V
 
-    .line 985
+    .line 996
     goto :goto_5f
 
     :goto_5e
@@ -5181,12 +5181,12 @@
 .method private static numericName(Ljava/lang/String;)Z
     .registers 2
 
-    .line 1114
+    .line 1125
     invoke-virtual {p0}, Ljava/lang/String;->toLowerCase()Ljava/lang/String;
 
     move-result-object p0
 
-    .line 1115
+    .line 1126
     const-string v0, "is_"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->startsWith(Ljava/lang/String;)Z
@@ -5203,7 +5203,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1116
+    .line 1127
     const-string v0, "_id"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->endsWith(Ljava/lang/String;)Z
@@ -5220,7 +5220,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1117
+    .line 1128
     const-string v0, "count"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5237,7 +5237,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1118
+    .line 1129
     const-string v0, "time"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5254,7 +5254,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1119
+    .line 1130
     const-string v0, "size"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5271,7 +5271,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1120
+    .line 1131
     const-string v0, "height"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5288,7 +5288,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1121
+    .line 1132
     const-string v0, "order"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5305,7 +5305,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1122
+    .line 1133
     const-string v0, "status"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5322,7 +5322,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1123
+    .line 1134
     const-string v0, "group"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5339,7 +5339,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1124
+    .line 1135
     const-string v0, "favorite"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5356,7 +5356,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1125
+    .line 1136
     const-string v0, "deleted"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5373,7 +5373,7 @@
 
     if-nez v0, :cond_c7
 
-    .line 1126
+    .line 1137
     const-string v0, "year"
 
     invoke-virtual {p0, v0}, Ljava/lang/String;->contains(Ljava/lang/CharSequence;)Z
@@ -5401,7 +5401,7 @@
     :goto_c7
     const/4 p0, 0x1
 
-    .line 1115
+    .line 1126
     :goto_c8
     return p0
 .end method
@@ -5409,7 +5409,7 @@
 .method private static parseSelectColumns(Ljava/lang/String;)[Ljava/lang/String;
     .registers 11
 
-    .line 1133
+    .line 1144
     const-string v0, "_id"
 
     const/4 v1, 0x0
@@ -5423,12 +5423,12 @@
 
     move-result-object v3
 
-    .line 1134
+    .line 1145
     invoke-virtual {v3, p0}, Ljava/util/regex/Pattern;->matcher(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;
 
     move-result-object p0
 
-    .line 1135
+    .line 1146
     invoke-virtual {p0}, Ljava/util/regex/Matcher;->find()Z
 
     move-result v3
@@ -5441,21 +5441,21 @@
 
     return-object p0
 
-    .line 1136
+    .line 1147
     :cond_19
     new-instance v3, Ljava/util/ArrayList;
 
     invoke-direct {v3}, Ljava/util/ArrayList;-><init>()V
 
-    .line 1137
+    .line 1148
     nop
 
-    .line 1138
+    .line 1149
     new-instance v4, Ljava/lang/StringBuilder;
 
     invoke-direct {v4}, Ljava/lang/StringBuilder;-><init>()V
 
-    .line 1139
+    .line 1150
     invoke-virtual {p0, v2}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object p0
@@ -5475,14 +5475,14 @@
 
     aget-char v8, p0, v6
 
-    .line 1140
+    .line 1151
     const/16 v9, 0x28
 
     if-ne v8, v9, :cond_39
 
     add-int/lit8 v7, v7, 0x1
 
-    .line 1141
+    .line 1152
     :cond_39
     const/16 v9, 0x29
 
@@ -5490,7 +5490,7 @@
 
     add-int/lit8 v7, v7, -0x1
 
-    .line 1142
+    .line 1153
     :cond_3f
     const/16 v9, 0x2c
 
@@ -5498,29 +5498,29 @@
 
     if-nez v7, :cond_50
 
-    .line 1143
+    .line 1154
     invoke-virtual {v4}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
 
     move-result-object v8
 
     invoke-interface {v3, v8}, Ljava/util/List;->add(Ljava/lang/Object;)Z
 
-    .line 1144
+    .line 1155
     invoke-virtual {v4, v1}, Ljava/lang/StringBuilder;->setLength(I)V
 
     goto :goto_53
 
-    .line 1146
+    .line 1157
     :cond_50
     invoke-virtual {v4, v8}, Ljava/lang/StringBuilder;->append(C)Ljava/lang/StringBuilder;
 
-    .line 1139
+    .line 1150
     :goto_53
     add-int/lit8 v6, v6, 0x1
 
     goto :goto_2f
 
-    .line 1149
+    .line 1160
     :cond_56
     invoke-virtual {v4}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
 
@@ -5528,12 +5528,12 @@
 
     invoke-interface {v3, p0}, Ljava/util/List;->add(Ljava/lang/Object;)Z
 
-    .line 1150
+    .line 1161
     new-instance p0, Ljava/util/ArrayList;
 
     invoke-direct {p0}, Ljava/util/ArrayList;-><init>()V
 
-    .line 1151
+    .line 1162
     invoke-interface {v3}, Ljava/util/List;->iterator()Ljava/util/Iterator;
 
     move-result-object v3
@@ -5551,31 +5551,31 @@
 
     check-cast v4, Ljava/lang/String;
 
-    .line 1152
+    .line 1163
     invoke-virtual {v4}, Ljava/lang/String;->trim()Ljava/lang/String;
 
     move-result-object v4
 
-    .line 1153
+    .line 1164
     const-string v5, "(?is)\\bas\\s+([A-Za-z_]\\w*)$"
 
     invoke-static {v5}, Ljava/util/regex/Pattern;->compile(Ljava/lang/String;)Ljava/util/regex/Pattern;
 
     move-result-object v5
 
-    .line 1154
+    .line 1165
     invoke-virtual {v5, v4}, Ljava/util/regex/Pattern;->matcher(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;
 
     move-result-object v5
 
-    .line 1155
+    .line 1166
     invoke-virtual {v5}, Ljava/util/regex/Matcher;->find()Z
 
     move-result v6
 
     if-eqz v6, :cond_8e
 
-    .line 1156
+    .line 1167
     invoke-virtual {v5, v2}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object v4
@@ -5584,7 +5584,7 @@
 
     goto :goto_a7
 
-    .line 1157
+    .line 1168
     :cond_8e
     const-string v5, "[A-Za-z_]\\w*(\\.[A-Za-z_]\\w*)?"
 
@@ -5594,14 +5594,14 @@
 
     if-eqz v5, :cond_a7
 
-    .line 1158
+    .line 1169
     const/16 v5, 0x2e
 
     invoke-virtual {v4, v5}, Ljava/lang/String;->lastIndexOf(I)I
 
     move-result v5
 
-    .line 1159
+    .line 1170
     if-ltz v5, :cond_a4
 
     add-int/lit8 v5, v5, 0x1
@@ -5613,12 +5613,12 @@
     :cond_a4
     invoke-interface {p0, v4}, Ljava/util/List;->add(Ljava/lang/Object;)Z
 
-    .line 1161
+    .line 1172
     :cond_a7
     :goto_a7
     goto :goto_66
 
-    .line 1162
+    .line 1173
     :cond_a8
     invoke-interface {p0}, Ljava/util/List;->isEmpty()Z
 
@@ -5632,7 +5632,7 @@
 
     return-object p0
 
-    .line 1163
+    .line 1174
     :cond_b3
     new-array v3, v1, [Ljava/lang/String;
 
@@ -5646,11 +5646,11 @@
 
     return-object p0
 
-    .line 1164
+    .line 1175
     :catch_bc
     move-exception p0
 
-    .line 1165
+    .line 1176
     new-array p0, v2, [Ljava/lang/String;
 
     aput-object v0, p0, v1
@@ -5788,15 +5788,15 @@
 .method private populateAlbums(Landroid/database/sqlite/SQLiteDatabase;)V
     .registers 11
 
-    .line 901
+    .line 912
     const-string v0, " "
 
     const-string v1, "(__bucketID, __absPath, __Title, folder_id, folder_name, default_cover_path, cover_path, cover_rect, album_order, album_count, __ishide, __dateModified, __albumLevel, __albumType, __volumeName)"
 
-    .line 905
+    .line 916
     const-string v2, "SELECT CAST(bucket_id AS INTEGER), \'/storage/emulated/0/\' || TRIM(COALESCE(relative_path,\'\'),\'/\'), bucket_display_name, NULL, NULL, _data, _data, \'0,0,1,1;\' || CAST(_id AS INTEGER) || \';\' || COALESCE(CAST(orientation AS INTEGER),0) || \';1;\' || COALESCE(CAST(media_type AS INTEGER),1) || \';\' || COALESCE(CAST(width AS INTEGER),0) || \';\' || COALESCE(CAST(height AS INTEGER),0) || \';\' || COALESCE(CAST(date_modified AS INTEGER),0) || \';0;\' || COALESCE(CAST(duration AS INTEGER),0) || \';\' || COALESCE(CAST(_size AS INTEGER),0) || \';\' || COALESCE(CAST(datetime AS INTEGER),0) || \';0;0\', 0, COUNT(*), 0, MAX(COALESCE(CAST(date_modified AS INTEGER),0)), 0, 1, \'external_primary\' FROM files WHERE bucket_id IS NOT NULL GROUP BY bucket_id, bucket_display_name"
 
-    .line 923
+    .line 934
     const/4 v3, 0x2
 
     new-array v4, v3, [Ljava/lang/String;
@@ -5818,7 +5818,7 @@
 
     aget-object v6, v4, v5
 
-    .line 924
+    .line 935
     :try_start_17
     new-instance v7, Ljava/lang/StringBuilder;
 
@@ -5858,7 +5858,7 @@
     :try_end_3d
     .catch Ljava/lang/Exception; {:try_start_17 .. :try_end_3d} :catch_3e
 
-    .line 926
+    .line 937
     goto :goto_57
 
     :catch_3e
@@ -5886,13 +5886,13 @@
 
     invoke-static {v8, v6, v7}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
 
-    .line 923
+    .line 934
     :goto_57
     add-int/lit8 v5, v5, 0x1
 
     goto :goto_13
 
-    .line 928
+    .line 939
     :cond_5a
     return-void
 .end method
@@ -6335,20 +6335,20 @@
 
     monitor-enter p0
 
-    .line 1018
+    .line 1029
     :try_start_1
     new-instance v0, Ljava/util/LinkedHashMap;
 
     invoke-direct {v0}, Ljava/util/LinkedHashMap;-><init>()V
 
-    .line 1019
+    .line 1030
     sget-object v1, Lcom/mahdi/galleryport/SecMediaProvider;->ALIAS:Ljava/util/regex/Pattern;
 
     invoke-virtual {v1, p1}, Ljava/util/regex/Pattern;->matcher(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;
 
     move-result-object v1
 
-    .line 1020
+    .line 1031
     :cond_c
     :goto_c
     invoke-virtual {v1}, Ljava/util/regex/Matcher;->find()Z
@@ -6357,7 +6357,7 @@
 
     if-eqz v2, :cond_81
 
-    .line 1021
+    .line 1032
     const/4 v2, 0x1
 
     invoke-virtual {v1, v2}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
@@ -6374,7 +6374,7 @@
 
     invoke-interface {v0, v3, v4}, Ljava/util/Map;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
 
-    .line 1022
+    .line 1033
     const/4 v3, 0x2
 
     invoke-virtual {v1, v3}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
@@ -6383,7 +6383,7 @@
 
     if-eqz v4, :cond_c
 
-    .line 1023
+    .line 1034
     invoke-virtual {v1, v3}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object v4
@@ -6396,7 +6396,7 @@
 
     if-nez v4, :cond_c
 
-    .line 1024
+    .line 1035
     invoke-virtual {v1, v3}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object v4
@@ -6409,7 +6409,7 @@
 
     if-nez v4, :cond_c
 
-    .line 1025
+    .line 1036
     invoke-virtual {v1, v3}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object v4
@@ -6422,7 +6422,7 @@
 
     if-nez v4, :cond_c
 
-    .line 1026
+    .line 1037
     invoke-virtual {v1, v3}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object v4
@@ -6435,7 +6435,7 @@
 
     if-nez v4, :cond_c
 
-    .line 1027
+    .line 1038
     invoke-virtual {v1, v3}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object v4
@@ -6448,7 +6448,7 @@
 
     if-nez v4, :cond_c
 
-    .line 1028
+    .line 1039
     invoke-virtual {v1, v3}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object v4
@@ -6461,7 +6461,7 @@
 
     if-nez v4, :cond_c
 
-    .line 1029
+    .line 1040
     invoke-virtual {v1, v3}, Ljava/util/regex/Matcher;->group(I)Ljava/lang/String;
 
     move-result-object v3
@@ -6480,7 +6480,7 @@
 
     goto :goto_c
 
-    .line 1032
+    .line 1043
     :cond_81
     const/4 v1, 0x0
 
@@ -6489,10 +6489,10 @@
 
     if-ge v1, v2, :cond_106
 
-    .line 1033
+    .line 1044
     nop
 
-    .line 1035
+    .line 1046
     const/4 v2, 0x0
 
     :try_start_88
@@ -6504,12 +6504,12 @@
 
     move-result-object v2
 
-    .line 1036
+    .line 1047
     invoke-static {v2}, Lcom/mahdi/galleryport/SecMediaProvider;->materialise(Landroid/database/Cursor;)Landroid/database/Cursor;
 
     move-result-object v3
 
-    .line 1039
+    .line 1050
     const-string v4, "SecMediaProvider"
 
     new-instance v5, Ljava/lang/StringBuilder;
@@ -6536,7 +6536,7 @@
 
     move-result-object v5
 
-    .line 1040
+    .line 1051
     invoke-virtual {p1}, Ljava/lang/String;->hashCode()I
 
     move-result v6
@@ -6549,22 +6549,22 @@
 
     move-result-object v5
 
-    .line 1039
+    .line 1050
     invoke-static {v4, v5}, Landroid/util/Log;->i(Ljava/lang/String;Ljava/lang/String;)I
     :try_end_be
     .catch Ljava/lang/Exception; {:try_start_88 .. :try_end_be} :catch_c0
     .catchall {:try_start_88 .. :try_end_be} :catchall_110
 
-    .line 1041
+    .line 1052
     monitor-exit p0
 
     return-object v3
 
-    .line 1042
+    .line 1053
     :catch_c0
     move-exception v3
 
-    .line 1043
+    .line 1054
     if-eqz v2, :cond_c8
 
     :try_start_c3
@@ -6578,7 +6578,7 @@
     :catch_c7
     move-exception v2
 
-    .line 1044
+    .line 1055
     :cond_c8
     :goto_c8
     :try_start_c8
@@ -6590,14 +6590,14 @@
 
     move-result-object v2
 
-    .line 1045
+    .line 1056
     invoke-direct {p0, v2, v0}, Lcom/mahdi/galleryport/SecMediaProvider;->heal(Ljava/lang/String;Ljava/util/Map;)Z
 
     move-result v3
 
     if-nez v3, :cond_102
 
-    .line 1046
+    .line 1057
     const-string p2, "SecMediaProvider"
 
     new-instance v0, Ljava/lang/StringBuilder;
@@ -6630,7 +6630,7 @@
 
     invoke-static {p2, v0}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;)I
 
-    .line 1047
+    .line 1058
     invoke-static {p1}, Lcom/mahdi/galleryport/SecMediaProvider;->parseSelectColumns(Ljava/lang/String;)[Ljava/lang/String;
 
     move-result-object p1
@@ -6645,13 +6645,13 @@
 
     return-object p1
 
-    .line 1032
+    .line 1043
     :cond_102
     add-int/lit8 v1, v1, 0x1
 
     goto/16 :goto_82
 
-    .line 1051
+    .line 1062
     :cond_106
     :try_start_106
     invoke-static {p1}, Lcom/mahdi/galleryport/SecMediaProvider;->parseSelectColumns(Ljava/lang/String;)[Ljava/lang/String;
@@ -6668,7 +6668,7 @@
 
     return-object p1
 
-    .line 1017
+    .line 1028
     :catchall_110
     move-exception p1
 
@@ -7090,7 +7090,7 @@
 .method private static safeCursor([Ljava/lang/String;)Landroid/database/Cursor;
     .registers 10
 
-    .line 989
+    .line 1000
     const-string v0, "_id"
 
     const/4 v1, 0x0
@@ -7105,13 +7105,13 @@
 
     goto :goto_72
 
-    .line 992
+    .line 1003
     :cond_a
     new-instance v3, Ljava/util/LinkedHashSet;
 
     invoke-direct {v3}, Ljava/util/LinkedHashSet;-><init>()V
 
-    .line 993
+    .line 1004
     array-length v4, p0
 
     const/4 v5, 0x0
@@ -7121,18 +7121,18 @@
 
     aget-object v6, p0, v5
 
-    .line 994
+    .line 1005
     if-nez v6, :cond_18
 
     goto :goto_51
 
-    .line 995
+    .line 1006
     :cond_18
     invoke-virtual {v6}, Ljava/lang/String;->trim()Ljava/lang/String;
 
     move-result-object v6
 
-    .line 996
+    .line 1007
     invoke-virtual {v6}, Ljava/lang/String;->toLowerCase()Ljava/lang/String;
 
     move-result-object v7
@@ -7143,7 +7143,7 @@
 
     move-result v7
 
-    .line 997
+    .line 1008
     if-ltz v7, :cond_32
 
     add-int/lit8 v7, v7, 0x4
@@ -7156,7 +7156,7 @@
 
     move-result-object v6
 
-    .line 998
+    .line 1009
     :cond_32
     const/16 v7, 0x2e
 
@@ -7164,7 +7164,7 @@
 
     move-result v7
 
-    .line 999
+    .line 1010
     if-ltz v7, :cond_40
 
     add-int/lit8 v7, v7, 0x1
@@ -7173,7 +7173,7 @@
 
     move-result-object v6
 
-    .line 1000
+    .line 1011
     :cond_40
     const-string v7, "[^A-Za-z0-9_]"
 
@@ -7183,7 +7183,7 @@
 
     move-result-object v6
 
-    .line 1001
+    .line 1012
     invoke-virtual {v6}, Ljava/lang/String;->isEmpty()Z
 
     move-result v7
@@ -7192,14 +7192,14 @@
 
     invoke-virtual {v3, v6}, Ljava/util/LinkedHashSet;->add(Ljava/lang/Object;)Z
 
-    .line 993
+    .line 1004
     :cond_51
     :goto_51
     add-int/lit8 v5, v5, 0x1
 
     goto :goto_11
 
-    .line 1003
+    .line 1014
     :cond_54
     invoke-virtual {v3}, Ljava/util/LinkedHashSet;->isEmpty()Z
 
@@ -7217,7 +7217,7 @@
 
     return-object p0
 
-    .line 1004
+    .line 1015
     :cond_64
     new-instance p0, Landroid/database/MatrixCursor;
 
@@ -7233,7 +7233,7 @@
 
     return-object p0
 
-    .line 990
+    .line 1001
     :cond_72
     :goto_72
     new-instance p0, Landroid/database/MatrixCursor;
@@ -7250,15 +7250,15 @@
 .method private static yearOf(J)I
     .registers 3
 
-    .line 1250
+    .line 1261
     invoke-static {}, Ljava/util/Calendar;->getInstance()Ljava/util/Calendar;
 
     move-result-object v0
 
-    .line 1251
+    .line 1262
     invoke-virtual {v0, p0, p1}, Ljava/util/Calendar;->setTimeInMillis(J)V
 
-    .line 1252
+    .line 1263
     const/4 p0, 0x1
 
     invoke-virtual {v0, p0}, Ljava/util/Calendar;->get(I)I
@@ -7273,7 +7273,7 @@
 .method public call(Ljava/lang/String;Ljava/lang/String;Landroid/os/Bundle;)Landroid/os/Bundle;
     .registers 4
 
-    .line 1171
+    .line 1182
     new-instance p1, Landroid/os/Bundle;
 
     invoke-direct {p1}, Landroid/os/Bundle;-><init>()V
@@ -7284,7 +7284,7 @@
 .method public delete(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I
     .registers 6
 
-    .line 1224
+    .line 1235
     invoke-virtual {p1}, Landroid/net/Uri;->getPath()Ljava/lang/String;
 
     move-result-object v0
@@ -7305,14 +7305,14 @@
 
     move-result-object p1
 
-    .line 1225
+    .line 1236
     const/4 v0, 0x0
 
     if-nez p1, :cond_15
 
     return v0
 
-    .line 1227
+    .line 1238
     :cond_15
     :try_start_15
     invoke-virtual {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->getContext()Landroid/content/Context;
@@ -7323,35 +7323,35 @@
 
     move-result-object v1
 
-    .line 1228
+    .line 1239
     invoke-virtual {v1, p1, p2, p3}, Landroid/content/ContentResolver;->delete(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I
 
     move-result p1
     :try_end_21
     .catch Ljava/lang/Exception; {:try_start_15 .. :try_end_21} :catch_22
 
-    .line 1227
+    .line 1238
     return p1
 
-    .line 1229
+    .line 1240
     :catch_22
     move-exception p1
 
-    .line 1230
+    .line 1241
     const-string p2, "SecMediaProvider"
 
     const-string p3, "delete failed"
 
     invoke-static {p2, p3, p1}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
 
-    .line 1231
+    .line 1242
     return v0
 .end method
 
 .method public getType(Landroid/net/Uri;)Ljava/lang/String;
     .registers 2
 
-    .line 1207
+    .line 1218
     const-string p1, "vnd.android.cursor.dir/secmedia"
 
     return-object p1
@@ -7360,7 +7360,7 @@
 .method public insert(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;
     .registers 5
 
-    .line 1212
+    .line 1223
     invoke-virtual {p1}, Landroid/net/Uri;->getPath()Ljava/lang/String;
 
     move-result-object v0
@@ -7381,14 +7381,14 @@
 
     move-result-object p1
 
-    .line 1213
+    .line 1224
     const/4 v0, 0x0
 
     if-nez p1, :cond_15
 
     return-object v0
 
-    .line 1215
+    .line 1226
     :cond_15
     :try_start_15
     invoke-virtual {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->getContext()Landroid/content/Context;
@@ -7407,18 +7407,18 @@
 
     return-object p1
 
-    .line 1216
+    .line 1227
     :catch_22
     move-exception p1
 
-    .line 1217
+    .line 1228
     const-string p2, "SecMediaProvider"
 
     const-string v1, "insert failed"
 
     invoke-static {p2, v1, p1}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
 
-    .line 1218
+    .line 1229
     return-object v0
 .end method
 
@@ -7534,7 +7534,7 @@
         }
     .end annotation
 
-    .line 1177
+    .line 1188
     invoke-virtual {p1}, Landroid/net/Uri;->getPath()Ljava/lang/String;
 
     move-result-object v0
@@ -7555,10 +7555,10 @@
 
     move-result-object v0
 
-    .line 1178
+    .line 1189
     if-eqz v0, :cond_20
 
-    .line 1179
+    .line 1190
     invoke-virtual {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->getContext()Landroid/content/Context;
 
     move-result-object p1
@@ -7573,7 +7573,7 @@
 
     return-object p1
 
-    .line 1178
+    .line 1189
     :cond_20
     new-instance p2, Ljava/io/FileNotFoundException;
 
@@ -7589,7 +7589,7 @@
 .method public query(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;
     .registers 12
 
-    .line 933
+    .line 944
     invoke-virtual {p1}, Landroid/net/Uri;->getPath()Ljava/lang/String;
 
     move-result-object v0
@@ -7605,7 +7605,7 @@
 
     move-result-object v0
 
-    .line 935
+    .line 946
     :goto_d
     :try_start_d
     const-string v1, "raw_sql"
@@ -7616,7 +7616,7 @@
 
     if-eqz v1, :cond_40
 
-    .line 936
+    .line 947
     if-eqz p3, :cond_3b
 
     invoke-virtual {p3}, Ljava/lang/String;->trim()Ljava/lang/String;
@@ -7631,7 +7631,7 @@
 
     goto :goto_3b
 
-    .line 939
+    .line 950
     :cond_22
     invoke-direct {p0, p3, p4}, Lcom/mahdi/galleryport/SecMediaProvider;->rawSql(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;
 
@@ -7639,7 +7639,7 @@
     :try_end_26
     .catch Ljava/lang/Exception; {:try_start_d .. :try_end_26} :catch_5e
 
-    .line 941
+    .line 952
     :try_start_26
     invoke-virtual {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->getContext()Landroid/content/Context;
 
@@ -7651,29 +7651,29 @@
 
     const-string p3, "content://secmedia/media"
 
-    .line 942
+    .line 953
     invoke-static {p3}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
 
     move-result-object p3
 
-    .line 941
+    .line 952
     invoke-interface {p1, p2, p3}, Landroid/database/Cursor;->setNotificationUri(Landroid/content/ContentResolver;Landroid/net/Uri;)V
     :try_end_37
     .catch Ljava/lang/Exception; {:try_start_26 .. :try_end_37} :catch_38
 
     goto :goto_39
 
-    .line 943
+    .line 954
     :catch_38
     move-exception p2
 
     :goto_39
     nop
 
-    .line 944
+    .line 955
     return-object p1
 
-    .line 937
+    .line 948
     :cond_3b
     :goto_3b
     :try_start_3b
@@ -7683,16 +7683,16 @@
 
     return-object p1
 
-    .line 946
+    .line 957
     :cond_40
     invoke-direct {p0, v0}, Lcom/mahdi/galleryport/SecMediaProvider;->mapPath(Ljava/lang/String;)Landroid/net/Uri;
 
     move-result-object v1
 
-    .line 947
+    .line 958
     if-eqz v1, :cond_5d
 
-    .line 948
+    .line 959
     invoke-virtual {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->getContext()Landroid/content/Context;
 
     move-result-object v0
@@ -7713,7 +7713,7 @@
 
     move-result-object p4
 
-    .line 951
+    .line 962
     if-eqz p4, :cond_5d
 
     invoke-static {p4}, Lcom/mahdi/galleryport/SecMediaProvider;->materialise(Landroid/database/Cursor;)Landroid/database/Cursor;
@@ -7724,15 +7724,15 @@
 
     return-object p1
 
-    .line 955
+    .line 966
     :cond_5d
     goto :goto_81
 
-    .line 953
+    .line 964
     :catch_5e
     move-exception p4
 
-    .line 954
+    .line 965
     new-instance p5, Ljava/lang/StringBuilder;
 
     invoke-direct {p5}, Ljava/lang/StringBuilder;-><init>()V
@@ -7765,7 +7765,7 @@
 
     invoke-static {p3, p1, p4}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
 
-    .line 956
+    .line 967
     :goto_81
     invoke-static {p2}, Lcom/mahdi/galleryport/SecMediaProvider;->safeCursor([Ljava/lang/String;)Landroid/database/Cursor;
 
@@ -7777,7 +7777,7 @@
 .method public update(Landroid/net/Uri;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I
     .registers 7
 
-    .line 1238
+    .line 1249
     invoke-virtual {p1}, Landroid/net/Uri;->getPath()Ljava/lang/String;
 
     move-result-object v0
@@ -7798,14 +7798,14 @@
 
     move-result-object p1
 
-    .line 1239
+    .line 1250
     const/4 v0, 0x0
 
     if-nez p1, :cond_15
 
     return v0
 
-    .line 1241
+    .line 1252
     :cond_15
     :try_start_15
     invoke-virtual {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->getContext()Landroid/content/Context;
@@ -7816,27 +7816,27 @@
 
     move-result-object v1
 
-    .line 1242
+    .line 1253
     invoke-virtual {v1, p1, p2, p3, p4}, Landroid/content/ContentResolver;->update(Landroid/net/Uri;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I
 
     move-result p1
     :try_end_21
     .catch Ljava/lang/Exception; {:try_start_15 .. :try_end_21} :catch_22
 
-    .line 1241
+    .line 1252
     return p1
 
-    .line 1243
+    .line 1254
     :catch_22
     move-exception p1
 
-    .line 1244
+    .line 1255
     const-string p2, "SecMediaProvider"
 
     const-string p3, "update failed"
 
     invoke-static {p2, p3, p1}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
 
-    .line 1245
+    .line 1256
     return v0
 .end method

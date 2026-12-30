@@ -164,6 +164,13 @@ thumbfix. Root causes, all in the decode path, none in the dataset
   and our album rows left `cover_rect` NULL, so cover items had
   fileId 0 and only a raw path. `__fileMediaId` was likewise
   never populated, so `getMediaId()` was 0 for every item.
+Primary root cause, found from CI logcat once the seeds were
+colourful and the screenshot was pixel-checked: `__storageType`
+was 0 = `StorageType.None` (Local is 1), so no loader in the
+thumbnail chain supported any item; requests fell through to
+`StreamThumbnailLoaderImpl`, logged "is not supported", and the
+grey placeholder showed. The first thumbfix patched a loader that
+was never invoked. `__storageType` is now 1.
 Fix: `LocalThumbnailLoaderImpl.getThumbnail()` calls
 `SecMediaProvider.decodeThumbById(item, path, null, targetSize)`
 first - image, video and album cover alike. It reads

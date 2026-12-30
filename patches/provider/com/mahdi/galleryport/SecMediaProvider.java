@@ -115,7 +115,7 @@ public class SecMediaProvider extends ContentProvider {
         "__deleteType INTEGER DEFAULT 0", "__deleteTime INTEGER DEFAULT 0",
         "__width INTEGER DEFAULT 0", "__height INTEGER DEFAULT 0",
         "__orientation INTEGER DEFAULT 0", "__mediaType INTEGER DEFAULT 0",
-        "__storageType INTEGER DEFAULT 0", "__ishide INTEGER DEFAULT 0",
+        "__storageType INTEGER DEFAULT 1", "__ishide INTEGER DEFAULT 0",
         "__sefFileType INTEGER DEFAULT 0", "__sefFileSubType INTEGER DEFAULT 0",
         "__isDrm INTEGER DEFAULT 0", "__analyze_info TEXT",
         "__media_cache TEXT", "__albumType INTEGER DEFAULT 0",
@@ -864,8 +864,19 @@ public class SecMediaProvider extends ContentProvider {
     private void fillComputed(SQLiteDatabase fresh) {
         // Numeric __ columns must be 0, not NULL: "x != 2" is NULL for
         // NULL x and would drop every timeline row.
+        // __storageType is the exception: StorageType.Local=1, and
+        // 0 is StorageType.None. With 0 no thumbnail loader in the
+        // chain supported the item (Local requires Local/
+        // LocalCloud/Private/Temp), requests fell through to
+        // StreamThumbnailLoaderImpl, logged "is not supported",
+        // and every timeline/album thumbnail was the grey broken-
+        // image placeholder - on the emulator and on Mahdi's CMF
+        // alike, before and after the first thumbfix, which patched
+        // a loader that was never invoked. CI logcat 2026-12-30:
+        // StreamThumbnailLoader "is not supported" x20, zero
+        // LocalThumbnailLoader decode attempts.
         try {
-            fresh.execSQL("UPDATE files SET datetime=COALESCE(NULLIF(CAST(datetime AS INTEGER),0),CAST(date_modified AS INTEGER)*1000,CAST(date_added AS INTEGER)*1000), __dateTaken=datetime, __deleteType=0, __storageType=0,"
+            fresh.execSQL("UPDATE files SET datetime=COALESCE(NULLIF(CAST(datetime AS INTEGER),0),CAST(date_modified AS INTEGER)*1000,CAST(date_added AS INTEGER)*1000), __dateTaken=datetime, __deleteType=0, __storageType=1,"
                 + " __relativePath=relative_path,"
                 + " __dateAdded=COALESCE(CAST(date_added AS INTEGER),0),"
                 + " __size=COALESCE(CAST(_size AS INTEGER),0),"
