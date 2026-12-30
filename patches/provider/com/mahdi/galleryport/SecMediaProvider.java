@@ -5,6 +5,8 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteStatement;
+import android.os.Build;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
@@ -51,6 +53,8 @@ public class SecMediaProvider extends ContentProvider {
     private static final String TAG = "SecMediaProvider";
     private SQLiteDatabase db;
     private long dbBuiltAt = 0;
+    private long dbGeneration = -1;
+    private int dbRows = 0;
 
     /** MediaStore.Files columns mirrored verbatim (Android 11+). */
     private static final String[] COLS = {
@@ -230,9 +234,24 @@ public class SecMediaProvider extends ContentProvider {
         return sb.append(")").toString();
     }
 
+    private long mediaGeneration() {
+        if (Build.VERSION.SDK_INT < 29) return -1;
+        try {
+            return MediaStore.getGeneration(getContext(), "external");
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
     private synchronized SQLiteDatabase mirror() {
         long now = System.currentTimeMillis();
-        if (db != null && now - dbBuiltAt < 15000) return db;
+        long gen = mediaGeneration();
+        if (db != null && gen >= 0 && gen == dbGeneration
+                && now - dbBuiltAt < 300000
+                && (dbRows > 0 || now - dbBuiltAt < 15000)) {
+            return db;
+        }
+        if (db != null && gen < 0 && now - dbBuiltAt < 60000) return db;
         SQLiteDatabase fresh = SQLiteDatabase.create(null);
         fresh.execSQL(createFilesSql());
         for (String sql : AUX_TABLES) {
@@ -243,10 +262,18 @@ public class SecMediaProvider extends ContentProvider {
         Cursor c = null;
         try {
             c = getContext().getContentResolver().query(
-                    MediaStore.Files.getContentUri("external"), null,
+                    MediaStore.Files.getContentUri("external"), COLS,
                     "media_type IN (1,3)", null, null);
         } catch (Exception e) {
-            Log.e(TAG, "mirror query failed (permission?)", e);
+            // A COLS entry missing on this Android version must not
+            // empty the mirror: retry with the provider's own columns.
+            try {
+                c = getContext().getContentResolver().query(
+                        MediaStore.Files.getContentUri("external"), null,
+                        "media_type IN (1,3)", null, null);
+            } catch (Exception e2) {
+                Log.e(TAG, "mirror query failed (permission?)", e2);
+            }
         }
         if (c != null) {
             fresh.beginTransaction();
@@ -262,8 +289,17 @@ public class SecMediaProvider extends ContentProvider {
                 c.close();
             }
         }
-        db = fresh;               // old db left open: cursors may live
+        SQLiteDatabase old = db;
+        db = fresh;
         dbBuiltAt = now;
+        dbGeneration = gen;
+        dbRows = c == null ? 0 : dbRows;
+        // Results are materialised into MatrixCursor before returning,
+        // so no live cursor uses the old DB; close it to free the
+        // in-memory pages instead of leaking one DB per rebuild.
+        if (old != null && old != fresh) {
+            try { old.close(); } catch (Exception ignored) {}
+        }
         return db;
     }
 
@@ -280,6 +316,12 @@ public class SecMediaProvider extends ContentProvider {
         ph.setLength(ph.length() - 1);
         String insert = "INSERT INTO files (" + join(names)
                 + ") VALUES (" + ph + ")";
+        // Column indices resolved once, not per row per column
+        // (was 45 getColumnIndex calls x library size per rebuild).
+        int[] colIdx = new int[COLS.length];
+        for (int i = 0; i < COLS.length; i++) {
+            colIdx[i] = c.getColumnIndex(COLS[i]);
+        }
         int idxId = c.getColumnIndex("_id");
         int idxTaken = c.getColumnIndex("date_taken");
         int idxModified = c.getColumnIndex("date_modified");
@@ -290,37 +332,49 @@ public class SecMediaProvider extends ContentProvider {
         int idxW = c.getColumnIndex("width");
         int idxH = c.getColumnIndex("height");
         int idxO = c.getColumnIndex("orientation");
-        while (c.moveToNext()) {
-            Object[] args = new Object[names.size()];
-            for (int i = 0; i < COLS.length; i++) {
-                int ci = c.getColumnIndex(COLS[i]);
-                args[i] = (ci < 0 || c.isNull(ci)) ? null : c.getString(ci);
+        SQLiteStatement st = fresh.compileStatement(insert);
+        int rows = 0;
+        try {
+            while (c.moveToNext()) {
+                st.clearBindings();
+                for (int i = 0; i < COLS.length; i++) {
+                    int ci = colIdx[i];
+                    if (ci < 0 || c.isNull(ci)) st.bindNull(i + 1);
+                    else st.bindString(i + 1, c.getString(ci));
+                }
+                long id = idxId >= 0 ? c.getLong(idxId) : 0;
+                long taken = idxTaken >= 0 && !c.isNull(idxTaken)
+                        ? c.getLong(idxTaken) : 0;
+                long modified = idxModified >= 0 && !c.isNull(idxModified)
+                        ? c.getLong(idxModified) : 0;
+                int p = COLS.length;
+                st.bindLong(++p, id);              // __id
+                st.bindLong(++p, id);              // __absID
+                st.bindLong(++p, taken > 0 ? yearOf(taken) : 0);
+                st.bindLong(++p, taken);           // __dateTaken
+                st.bindLong(++p, modified);        // __dateModified
+                bindStr(st, ++p, idxName >= 0 ? c.getString(idxName) : null);
+                bindStr(st, ++p, idxData >= 0 ? c.getString(idxData) : null);
+                st.bindString(++p, "external_primary");  // __volumeName
+                st.bindLong(++p, idxBucket >= 0 ? c.getLong(idxBucket) : 0);
+                st.bindLong(++p, idxType >= 0 ? c.getInt(idxType) : 0);
+                st.bindLong(++p, idxW >= 0 ? c.getInt(idxW) : 0);
+                st.bindLong(++p, idxH >= 0 ? c.getInt(idxH) : 0);
+                st.bindLong(++p, idxO >= 0 ? c.getInt(idxO) : 0);
+                st.bindLong(++p, idxType >= 0 ? c.getInt(idxType) : 0);
+                st.bindLong(++p, id);              // sec_media_id
+                st.bindLong(++p, id);              // media_id
+                st.bindLong(++p, taken);           // datetime
+                try { st.executeInsert(); rows++; } catch (Exception ignored) {}
             }
-            long id = idxId >= 0 ? c.getLong(idxId) : 0;
-            long taken = idxTaken >= 0 && !c.isNull(idxTaken)
-                    ? c.getLong(idxTaken) : 0;
-            long modified = idxModified >= 0 && !c.isNull(idxModified)
-                    ? c.getLong(idxModified) : 0;
-            int p = COLS.length;
-            args[p++] = id;                          // __id
-            args[p++] = id;                          // __absID
-            args[p++] = taken > 0 ? yearOf(taken) : 0;
-            args[p++] = taken;                       // __dateTaken
-            args[p++] = modified;                    // __dateModified
-            args[p++] = idxName >= 0 ? c.getString(idxName) : null;
-            args[p++] = idxData >= 0 ? c.getString(idxData) : null;
-            args[p++] = "external_primary";          // __volumeName
-            args[p++] = idxBucket >= 0 ? c.getLong(idxBucket) : 0;
-            args[p++] = idxType >= 0 ? c.getInt(idxType) : 0;
-            args[p++] = idxW >= 0 ? c.getInt(idxW) : 0;
-            args[p++] = idxH >= 0 ? c.getInt(idxH) : 0;
-            args[p++] = idxO >= 0 ? c.getInt(idxO) : 0;
-            args[p++] = idxType >= 0 ? c.getInt(idxType) : 0;
-            args[p++] = id;                          // sec_media_id
-            args[p++] = id;                          // media_id
-            args[p] = taken;                         // datetime
-            try { fresh.execSQL(insert, args); } catch (Exception ignored) {}
+        } finally {
+            st.close();
         }
+        dbRows = rows;
+    }
+
+    private static void bindStr(SQLiteStatement st, int i, String v) {
+        if (v == null) st.bindNull(i); else st.bindString(i, v);
     }
 
     private void fillComputed(SQLiteDatabase fresh) {
@@ -337,6 +391,7 @@ public class SecMediaProvider extends ContentProvider {
                 + " __isFavourite=COALESCE(CAST(is_favorite AS INTEGER),0),"
                 + " __ownerPackage=owner_package_name,"
                 + " __originPath=_data, __originTitle=_display_name,"
+                + " thumb_path=COALESCE(thumb_path,_data), cover_path=COALESCE(cover_path,_data),"
                 + " __albumID=COALESCE(CAST(bucket_id AS INTEGER),0),"
                 + " __albumName=bucket_display_name,"
                 + " __fileDuration=COALESCE(CAST(duration AS INTEGER),0),"

@@ -70,3 +70,34 @@ Push → Actions → *Build + smoke Samsung Gallery port v2* → artifacts
 per targetSdk. Repo secrets `KEYSTORE_B64` + `KEYSTORE_PASS` keep
 signing stable for update-in-place; without them CI uses an ephemeral
 key and warns.
+
+## Optimised build (2026-12-30, targetSdk 34 only)
+Profile of the previous 75.3 MiB APK: dex 40.0 MiB (stored),
+resources.arsc 25.0 MiB (stored, ~300 locales), res 5.0 MiB,
+arm64 libs 3.9 MiB, assets 0.2 MiB. Slowness was not the dex:
+(1) SecMediaProvider rebuilt its whole MediaStore mirror every
+15 s (O(library) per timeline query after expiry, 45
+getColumnIndex calls per row); (2) thumbnails decodeFile() the raw
+_data path, which scoped storage denies on targetSdk 34 without
+all-files access, so they fell back to placeholders and retried.
+Fixes, features/Persian kept:
+- Provider mirror is MediaStore-generation-gated (exact reuse until
+  media changes, 5 min cap), compiled-statement inserts, column
+  indices resolved once, limited projection with fallback, old
+  in-memory DB closed, thumb_path/cover_path fall back to _data.
+- MANAGE_EXTERNAL_STORAGE declared: grant "All files access" once
+  (Settings > Special access) for direct-path thumbnails and
+  edit/delete without per-file consent. Without the grant the app
+  still runs on READ_MEDIA_IMAGES, thumbnails may placeholder.
+- Locales shrunk to fa + en (all en regions); other system locales
+  fall back to default English. Non-language qualifiers kept.
+- Dex compressed (40 -> ~15 MiB; ART dexopts at install guided by
+  Samsung's bundled baseline profile, kept stored+aligned with
+  resources.arsc/.so/png). arm64-v8a only (already was; guarded).
+- zipalign -p 4 (page-aligned .so), v1 signing off (minSdk 30;
+  drops ~0.35 MiB of JAR signature files), v2+v3 on.
+- Signing continuity: CI signs with repo secrets KEYSTORE_B64 /
+  KEYSTORE_PASS when present (same key = update in place); without
+  them each CI run mints an ephemeral key and the APK will NOT
+  update over a previous install (uninstall first, data lost).
+  Verify the cert SHA-256 printed in the Sign step before shipping.

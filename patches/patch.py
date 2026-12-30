@@ -55,6 +55,18 @@ if 'extractNativeLibs' not in s:
 if 'requestLegacyExternalStorage' not in s:
     s = s.replace('<application ',
                   '<application android:requestLegacyExternalStorage="true" ', 1)
+# All-files access: Gallery's LocalThumbnailLoaderImpl decodeFile()s
+# the raw _data path. On targetSdk 34 scoped storage denies direct
+# paths to other apps' media even with READ_MEDIA_IMAGES, so every
+# thumbnail fell back to the placeholder (and retried). Declaring
+# MANAGE_EXTERNAL_STORAGE lets Mahdi grant "All files access" once
+# (Settings > Special access), restoring Samsung-device behaviour:
+# direct-path decode, edit/delete without per-file consent dialogs.
+if 'MANAGE_EXTERNAL_STORAGE' not in s:
+    s = s.replace('</manifest>',
+                  '<uses-permission android:name='
+                  '"android.permission.MANAGE_EXTERNAL_STORAGE"/>'
+                  '</manifest>')
 for authority in ('secmedia', 'sectrash'):
     if f'android:authorities="{authority}"' not in s:
         provider = (f'<provider android:authorities="{authority}" '
@@ -81,6 +93,57 @@ if os.path.exists(yml):
         y = re.sub(r'minSdkVersion: \d+', 'minSdkVersion: 26', y)
     open(yml, 'w').write(y)
 print(f'targetSdkVersion={target_sdk}')
+
+# ---- optimisation: locales fa/en only, arm64 only, compressed dex ------
+# resources.arsc was 25 MiB of the 75 MiB APK: ~300 values-<locale>
+# string tables. Keep Persian (fa) + English (en, all regions) and
+# every non-language qualifier (sw600dp, night, land, v35, ...);
+# drop other languages. Default values/ (English source) stays, so
+# any other system locale falls back to English instead of crashing.
+KEEP_LANG = {'fa', 'en'}
+NON_LANG = re.compile(
+    r'^(h\d|w\d|sw\d|land|port|night|notnight|v\d|ldrtl|ldltr|'
+    r'small|normal|large|xlarge|long|notlong|round|notround|desk|car|'
+    r'television|appliance|watch|vrheadset|anydpi|nodpi|ldpi|mdpi|'
+    r'hdpi|xhdpi|xxhdpi|xxxhdpi|tvdpi|mcc|mnc|keys|keyboard|nav|'
+    r'touch|finger|stylus|trackball|wheel|dpad|qwerty|12key|nokeys|'
+    r'nonav|widecg|nowidecg|highdr|lowdr)')
+res_dir = os.path.join(root, 'res')
+removed = 0
+if os.path.isdir(res_dir):
+    for d in os.listdir(res_dir):
+        if not d.startswith('values-'):
+            continue
+        qual = d[len('values-'):]
+        if NON_LANG.match(qual):
+            continue
+        if qual.startswith('b+'):
+            lang = qual[2:].split('+')[0]
+        else:
+            lang = qual.split('-')[0]
+        if lang in KEEP_LANG:
+            continue
+        shutil.rmtree(os.path.join(res_dir, d))
+        removed += 1
+print(f'locale shrink: removed {removed} values-<locale> dirs (fa/en kept)')
+# arm64 only (source APK already is; guard against future variants)
+lib_dir = os.path.join(root, 'lib')
+if os.path.isdir(lib_dir):
+    for d in os.listdir(lib_dir):
+        if d != 'arm64-v8a':
+            shutil.rmtree(os.path.join(lib_dir, d))
+            print(f'arm64 only: removed lib/{d}')
+# Compressed dex: stored dex was 40 MiB of the APK; deflated it is
+# ~15 MiB. ART extracts/dexopts at install (baseline profile below
+# guides it), so runtime/startup after install is unchanged while
+# download + on-disk APK shrink ~25 MiB. resources.arsc/.so/png and
+# the baseline profile stay stored+aligned for mmap.
+yml_path = os.path.join(root, 'apktool.yml')
+if os.path.exists(yml_path):
+    y = open(yml_path).read()
+    y = re.sub(r'(?m)^- dex\n', '', y)
+    open(yml_path, 'w').write(y)
+    print('dex compression enabled (removed from doNotCompress)')
 
 # ---- stubs + provider ----------------------------------------------------
 smali_dirs = sorted(d for d in os.listdir(root) if d.startswith('smali'))
