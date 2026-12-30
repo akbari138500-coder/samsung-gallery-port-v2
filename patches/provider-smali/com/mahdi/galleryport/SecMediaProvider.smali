@@ -26,6 +26,10 @@
 
 
 # instance fields
+.field private static appCtx:Landroid/content/Context;
+
+.field private static final thumbUriCache:Ljava/util/concurrent/ConcurrentHashMap;
+
 .field private db:Landroid/database/sqlite/SQLiteDatabase;
 
 .field private dbBuiltAt:J
@@ -1143,6 +1147,12 @@
 
     sput-object v0, Lcom/mahdi/galleryport/SecMediaProvider;->ALIAS:Ljava/util/regex/Pattern;
 
+    new-instance v0, Ljava/util/concurrent/ConcurrentHashMap;
+
+    invoke-direct {v0}, Ljava/util/concurrent/ConcurrentHashMap;-><init>()V
+
+    sput-object v0, Lcom/mahdi/galleryport/SecMediaProvider;->thumbUriCache:Ljava/util/concurrent/ConcurrentHashMap;
+
     return-void
 .end method
 
@@ -1254,6 +1264,290 @@
     .line 551
     :goto_9
     return-void
+.end method
+
+.method public static decodeThumb(Ljava/lang/String;Landroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;
+    .registers 13
+
+    .line 249
+    const/4 v0, 0x0
+
+    if-nez p0, :cond_4
+
+    return-object v0
+
+    .line 251
+    :cond_4
+    :try_start_4
+    new-instance v1, Ljava/io/File;
+
+    invoke-direct {v1, p0}, Ljava/io/File;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {v1}, Ljava/io/File;->canRead()Z
+
+    move-result v1
+
+    if-eqz v1, :cond_17
+
+    .line 252
+    invoke-static {p0, p1}, Landroid/graphics/BitmapFactory;->decodeFile(Ljava/lang/String;Landroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;
+
+    move-result-object v1
+    :try_end_13
+    .catch Ljava/lang/Exception; {:try_start_4 .. :try_end_13} :catch_16
+
+    .line 253
+    if-eqz v1, :cond_17
+
+    return-object v1
+
+    .line 255
+    :catch_16
+    move-exception v1
+
+    :cond_17
+    nop
+
+    .line 256
+    sget-object v1, Lcom/mahdi/galleryport/SecMediaProvider;->appCtx:Landroid/content/Context;
+
+    .line 257
+    if-nez v1, :cond_1d
+
+    return-object v0
+
+    .line 259
+    :cond_1d
+    :try_start_1d
+    sget-object v2, Lcom/mahdi/galleryport/SecMediaProvider;->thumbUriCache:Ljava/util/concurrent/ConcurrentHashMap;
+
+    invoke-virtual {v2, p0}, Ljava/util/concurrent/ConcurrentHashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
+
+    move-result-object v2
+
+    check-cast v2, Landroid/net/Uri;
+
+    .line 260
+    if-nez v2, :cond_7b
+
+    .line 261
+    invoke-virtual {v1}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+
+    move-result-object v3
+
+    const-string v4, "external"
+
+    .line 262
+    invoke-static {v4}, Landroid/provider/MediaStore$Files;->getContentUri(Ljava/lang/String;)Landroid/net/Uri;
+
+    move-result-object v4
+
+    const/4 v5, 0x2
+
+    new-array v5, v5, [Ljava/lang/String;
+
+    const-string v6, "_id"
+
+    const/4 v9, 0x0
+
+    aput-object v6, v5, v9
+
+    const-string v6, "media_type"
+
+    const/4 v10, 0x1
+
+    aput-object v6, v5, v10
+
+    const-string v6, "_data=?"
+
+    new-array v7, v10, [Ljava/lang/String;
+
+    aput-object p0, v7, v9
+
+    .line 261
+    const/4 v8, 0x0
+
+    invoke-virtual/range {v3 .. v8}, Landroid/content/ContentResolver;->query(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;
+
+    move-result-object v3
+    :try_end_49
+    .catch Ljava/lang/Exception; {:try_start_1d .. :try_end_49} :catch_a9
+
+    .line 265
+    if-eqz v3, :cond_73
+
+    .line 267
+    :try_start_4b
+    invoke-interface {v3}, Landroid/database/Cursor;->moveToFirst()Z
+
+    move-result v4
+
+    if-eqz v4, :cond_6a
+
+    .line 268
+    invoke-interface {v3, v9}, Landroid/database/Cursor;->getLong(I)J
+
+    move-result-wide v4
+
+    .line 269
+    invoke-interface {v3, v10}, Landroid/database/Cursor;->getInt(I)I
+
+    move-result v2
+
+    .line 270
+    const/4 v6, 0x3
+
+    if-ne v2, v6, :cond_5f
+
+    .line 271
+    sget-object v2, Landroid/provider/MediaStore$Video$Media;->EXTERNAL_CONTENT_URI:Landroid/net/Uri;
+
+    goto :goto_61
+
+    .line 272
+    :cond_5f
+    sget-object v2, Landroid/provider/MediaStore$Images$Media;->EXTERNAL_CONTENT_URI:Landroid/net/Uri;
+
+    .line 273
+    :goto_61
+    nop
+
+    .line 274
+    invoke-static {v4, v5}, Ljava/lang/String;->valueOf(J)Ljava/lang/String;
+
+    move-result-object v4
+
+    .line 273
+    invoke-static {v2, v4}, Landroid/net/Uri;->withAppendedPath(Landroid/net/Uri;Ljava/lang/String;)Landroid/net/Uri;
+
+    move-result-object v2
+    :try_end_6a
+    .catchall {:try_start_4b .. :try_end_6a} :catchall_6e
+
+    .line 276
+    :cond_6a
+    :try_start_6a
+    invoke-interface {v3}, Landroid/database/Cursor;->close()V
+
+    goto :goto_73
+
+    :catchall_6e
+    move-exception p1
+
+    invoke-interface {v3}, Landroid/database/Cursor;->close()V
+
+    throw p1
+
+    .line 278
+    :cond_73
+    :goto_73
+    if-nez v2, :cond_76
+
+    return-object v0
+
+    .line 279
+    :cond_76
+    sget-object v3, Lcom/mahdi/galleryport/SecMediaProvider;->thumbUriCache:Ljava/util/concurrent/ConcurrentHashMap;
+
+    invoke-virtual {v3, p0, v2}, Ljava/util/concurrent/ConcurrentHashMap;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+
+    .line 281
+    :cond_7b
+    sget v3, Landroid/os/Build$VERSION;->SDK_INT:I
+
+    const/16 v4, 0x1d
+
+    if-lt v3, v4, :cond_91
+
+    .line 282
+    invoke-virtual {v1}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+
+    move-result-object p1
+
+    new-instance v1, Landroid/util/Size;
+
+    const/16 v3, 0x400
+
+    invoke-direct {v1, v3, v3}, Landroid/util/Size;-><init>(II)V
+
+    invoke-virtual {p1, v2, v1, v0}, Landroid/content/ContentResolver;->loadThumbnail(Landroid/net/Uri;Landroid/util/Size;Landroid/os/CancellationSignal;)Landroid/graphics/Bitmap;
+
+    move-result-object p0
+
+    return-object p0
+
+    .line 285
+    :cond_91
+    invoke-virtual {v1}, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+
+    move-result-object v1
+
+    invoke-virtual {v1, v2}, Landroid/content/ContentResolver;->openInputStream(Landroid/net/Uri;)Ljava/io/InputStream;
+
+    move-result-object v1
+    :try_end_99
+    .catch Ljava/lang/Exception; {:try_start_6a .. :try_end_99} :catch_a9
+
+    .line 286
+    if-nez v1, :cond_9c
+
+    return-object v0
+
+    .line 287
+    :cond_9c
+    :try_start_9c
+    invoke-static {v1, v0, p1}, Landroid/graphics/BitmapFactory;->decodeStream(Ljava/io/InputStream;Landroid/graphics/Rect;Landroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;
+
+    move-result-object p1
+    :try_end_a0
+    .catchall {:try_start_9c .. :try_end_a0} :catchall_a4
+
+    .line 288
+    :try_start_a0
+    invoke-virtual {v1}, Ljava/io/InputStream;->close()V
+
+    .line 287
+    return-object p1
+
+    .line 288
+    :catchall_a4
+    move-exception p1
+
+    invoke-virtual {v1}, Ljava/io/InputStream;->close()V
+
+    throw p1
+    :try_end_a9
+    .catch Ljava/lang/Exception; {:try_start_a0 .. :try_end_a9} :catch_a9
+
+    .line 289
+    :catch_a9
+    move-exception p1
+
+    .line 290
+    new-instance v1, Ljava/lang/StringBuilder;
+
+    invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
+
+    const-string v2, "decodeThumb fallback failed "
+
+    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    move-result-object v1
+
+    invoke-virtual {v1, p0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    move-result-object p0
+
+    invoke-virtual {p0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+
+    move-result-object p0
+
+    const-string v1, "SecMediaProvider"
+
+    invoke-static {v1, p0, p1}, Landroid/util/Log;->e(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
+
+    .line 291
+    return-object v0
 .end method
 
 .method public static checkPerm(Landroid/content/Context;Ljava/lang/String;)I
@@ -5702,6 +5996,19 @@
 
 .method public onCreate()Z
     .registers 8
+    invoke-virtual {p0}, Lcom/mahdi/galleryport/SecMediaProvider;->getContext()Landroid/content/Context;
+
+    move-result-object v0
+
+    if-eqz v0, :cond_appctx
+
+    invoke-virtual {v0}, Landroid/content/Context;->getApplicationContext()Landroid/content/Context;
+
+    move-result-object v0
+
+    sput-object v0, Lcom/mahdi/galleryport/SecMediaProvider;->appCtx:Landroid/content/Context;
+
+    :cond_appctx
 
     .line 279
     const/4 v0, 0x1

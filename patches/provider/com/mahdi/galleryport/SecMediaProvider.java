@@ -17,6 +17,12 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.util.Log;
+import android.util.Size;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import java.io.File;
+import java.io.InputStream;
+import java.util.concurrent.ConcurrentHashMap;
 
 import java.io.FileNotFoundException;
 import java.util.ArrayList;
@@ -225,6 +231,67 @@ public class SecMediaProvider extends ContentProvider {
      * phone, while CI install -g granted everything. Partial access
      * satisfies images/video; media location is optional metadata.
      */
+    private static Context appCtx;
+    private static final ConcurrentHashMap<String, Uri> thumbUriCache =
+            new ConcurrentHashMap<>();
+
+    /**
+     * Thumbnail decode with scoped-storage fallback. Gallery's
+     * LocalThumbnailLoaderImpl decodeFile()s the raw _data path;
+     * on targetSdk 34 without All-files access that is denied for
+     * other apps' media, so every album/timeline thumbnail became
+     * the grey placeholder (real phone, 2026-12-30) even though
+     * READ_MEDIA_IMAGES was granted. Fall back to MediaStore:
+     * resolve _data -> content URI once (cached) and loadThumbnail.
+     */
+    public static Bitmap decodeThumb(String path,
+                                     BitmapFactory.Options opts) {
+        if (path == null) return null;
+        try {
+            if (new File(path).canRead()) {
+                Bitmap b = BitmapFactory.decodeFile(path, opts);
+                if (b != null) return b;
+            }
+        } catch (Exception ignored) {}
+        Context ctx = appCtx;
+        if (ctx == null) return null;
+        try {
+            Uri uri = thumbUriCache.get(path);
+            if (uri == null) {
+                Cursor c = ctx.getContentResolver().query(
+                        MediaStore.Files.getContentUri("external"),
+                        new String[]{"_id", "media_type"},
+                        "_data=?", new String[]{path}, null);
+                if (c != null) {
+                    try {
+                        if (c.moveToFirst()) {
+                            long id = c.getLong(0);
+                            int type = c.getInt(1);
+                            Uri base = type == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                                    ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                                    : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                            uri = Uri.withAppendedPath(base,
+                                    String.valueOf(id));
+                        }
+                    } finally { c.close(); }
+                }
+                if (uri == null) return null;
+                thumbUriCache.put(path, uri);
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                return ctx.getContentResolver().loadThumbnail(
+                        uri, new Size(1024, 1024), null);
+            }
+            InputStream in = ctx.getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            try { return BitmapFactory.decodeStream(in, null, opts); }
+            finally { in.close(); }
+        } catch (Exception e) {
+            Log.e(TAG, "decodeThumb fallback failed " + path, e);
+            return null;
+        }
+    }
+
     public static int checkPerm(Context ctx, String perm) {
         if ("android.permission.ACCESS_MEDIA_LOCATION".equals(perm)) {
             return PackageManager.PERMISSION_GRANTED;
@@ -267,6 +334,7 @@ public class SecMediaProvider extends ContentProvider {
     };
 
     @Override public boolean onCreate() {
+        if (getContext() != null) appCtx = getContext().getApplicationContext();
         // Lazy: providers are created before Application.onCreate and
         // before any permission grant; never query MediaStore here.
         // But DO observe MediaStore: Gallery registers a

@@ -79,12 +79,15 @@ if 'MANAGE_EXTERNAL_STORAGE' not in s:
                   '<uses-permission android:name='
                   '"android.permission.MANAGE_EXTERNAL_STORAGE"/>'
                   '</manifest>')
-for authority in ('secmedia', 'sectrash'):
-    if f'android:authorities="{authority}"' not in s:
-        provider = (f'<provider android:authorities="{authority}" '
-                    f'android:exported="true" android:initOrder="1000" '
-                    f'android:name="com.mahdi.galleryport.SecMediaProvider"/>')
-        s = s.replace('</application>', provider + '</application>')
+# ONE provider element with both authorities: two elements naming
+# the same class make the framework reuse the first instance, whose
+# authority then mismatches queries to the other authority
+# (validateIncomingAuthority SecurityException, seen in My Files).
+if 'android:authorities="secmedia;sectrash"' not in s:
+    provider = ('<provider android:authorities="secmedia;sectrash" '
+                'android:exported="true" android:initOrder="1000" '
+                'android:name="com.mahdi.galleryport.SecMediaProvider"/>')
+    s = s.replace('</application>', provider + '</application>')
 open(manifest, 'w').write(s)
 
 # ---- targetSdk lowering (Dialer-port lesson) -----------------------------
@@ -280,6 +283,22 @@ for d in smali_dirs:
             p = os.path.join(dp, f)
             t = open(p, errors='ignore').read()
             orig = t
+            if f == 'LocalThumbnailLoaderImpl.smali':
+                # Scoped-storage thumbnail fallback (see
+                # SecMediaProvider.decodeThumb): raw _data decodeFile
+                # is denied on targetSdk 34 without All-files access
+                # -> grey placeholder album/timeline thumbnails.
+                t = t.replace(
+                    'Lcom/samsung/android/gallery/module/graphics/'
+                    'ImageDecoder;->decodeFile(Ljava/lang/String;'
+                    'Lcom/samsung/android/gallery/module/graphics/'
+                    'BitmapOptions;)Landroid/graphics/Bitmap;',
+                    'Lcom/mahdi/galleryport/SecMediaProvider;'
+                    '->decodeThumb(Ljava/lang/String;'
+                    'Landroid/graphics/BitmapFactory$Options;)'
+                    'Landroid/graphics/Bitmap;')
+                print('thumbnail decodeThumb patched:',
+                      t.count('decodeThumb'))
             if f == 'RuntimePermissionUtil.smali':
                 t = t.replace(
                     'invoke-virtual {p0, v3}, Landroid/content/Context;'
