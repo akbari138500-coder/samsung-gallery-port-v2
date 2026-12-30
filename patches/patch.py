@@ -62,6 +62,18 @@ if 'requestLegacyExternalStorage' not in s:
 # MANAGE_EXTERNAL_STORAGE lets Mahdi grant "All files access" once
 # (Settings > Special access), restoring Samsung-device behaviour:
 # direct-path decode, edit/delete without per-file consent dialogs.
+# Partial photo access (Android 14+): without this declaration the
+# system cannot offer/grant "Select photos" properly and Samsung's
+# all-of launch-permission check (IMAGES+VIDEO+MEDIA_LOCATION)
+# treats a partial/location-denied grant as no permission -> empty
+# timeline. RuntimePermissionUtil is patched below to route its
+# checkSelfPermission through SecMediaProvider.checkPerm, which
+# accepts partial access and makes media location optional.
+if 'READ_MEDIA_VISUAL_USER_SELECTED' not in s:
+    s = s.replace('</manifest>',
+                  '<uses-permission android:name='
+                  '"android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>'
+                  '</manifest>')
 if 'MANAGE_EXTERNAL_STORAGE' not in s:
     s = s.replace('</manifest>',
                   '<uses-permission android:name='
@@ -268,6 +280,16 @@ for d in smali_dirs:
             p = os.path.join(dp, f)
             t = open(p, errors='ignore').read()
             orig = t
+            if f == 'RuntimePermissionUtil.smali':
+                t = t.replace(
+                    'invoke-virtual {p0, v3}, Landroid/content/Context;'
+                    '->checkSelfPermission(Ljava/lang/String;)I',
+                    'invoke-static {p0, v3}, '
+                    'Lcom/mahdi/galleryport/SecMediaProvider;'
+                    '->checkPerm(Landroid/content/Context;'
+                    'Ljava/lang/String;)I')
+                print('RuntimePermissionUtil checkPerm patched:',
+                      t.count('checkPerm'))
             t = fix_waveform(t)
             t = SEM_FIELD.sub(fix_sem_field, t)
             t = SEM_CALL.sub(fix_sem_call, t)

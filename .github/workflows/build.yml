@@ -65,23 +65,49 @@ jobs:
         run: |
           java -jar apktool.jar d -f -r -o built-decoded SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk
           python3 tools/closure.py built-decoded
-      - name: Seed test media
+      - name: Seed test media (real-library shape: DCIM/Pictures JPEGs with XMP)
         run: |
           python3 - <<'PY'
-          import struct, zlib
+          import base64, os, struct, zlib
+          # 1x1 JPEG; insert an XMP APP1 segment like real camera /
+          # edited photos carry. MediaProvider stores that packet in
+          # the xmp BLOB column - the column whose getString() used
+          # to roll back the whole secmedia mirror (empty timeline
+          # on a real phone; CI PNG seeds had xmp=NULL and passed).
+          base = base64.b64decode(
+              '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////'
+              '2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB'
+              '/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==')
+          def jpeg(path, idx):
+              xmp = ('<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+                     '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                     '<rdf:Description rdf:about="" '
+                     'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+                     f'xmp:CreateDate="2026-12-{(idx % 28) + 1:02d}T10:00:00" '
+                     f'xmp:Label="seed{idx}"/></rdf:RDF></x:xmpmeta>').encode()
+              seg = b'http://ns.adobe.com/xap/1.0/\x00' + xmp
+              app1 = b'\xff\xe1' + struct.pack('>H', len(seg) + 2) + seg
+              com = f'seed-{idx}'.encode()
+              comment = b'\xff\xfe' + struct.pack('>H', len(com) + 2) + com
+              open(path, 'wb').write(base[:2] + app1 + comment + base[2:])
+          os.makedirs('seed/DCIM/Camera', exist_ok=True)
+          os.makedirs('seed/Pictures', exist_ok=True)
+          for i in range(12):
+              jpeg(f'seed/DCIM/Camera/IMG_202612{i:02d}.jpg', i)
+          for i in range(6):
+              jpeg(f'seed/Pictures/pic{i}.jpg', 100 + i)
           def png(path, rgb):
               w, h = 512, 512
               raw = b''.join(b'\x00' + bytes(rgb) * w for _ in range(h))
               def chunk(t, d):
                   c = struct.pack('>I', len(d)) + t + d
                   return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
-              data = (b'\x89PNG\r\n\x1a\n'
-                      + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
-                      + chunk(b'IDAT', zlib.compress(raw))
-                      + chunk(b'IEND', b''))
-              open(path, 'wb').write(data)
-          png('smoke1.png', (200, 30, 30))
-          png('smoke2.png', (30, 30, 200))
+              open(path, 'wb').write(b'\x89PNG\r\n\x1a\n'
+                  + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                  + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+          png('seed/Pictures/smoke1.png', (200, 30, 30))
+          png('seed/Pictures/smoke2.png', (30, 30, 200))
+          print('seeded 12 DCIM/Camera jpg + 6 Pictures jpg + 2 Pictures png')
           PY
       - name: Enable KVM
         run: |
@@ -98,17 +124,19 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: |
-            adb install -r -g SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk
-            adb shell appops set --uid com.sec.android.gallery3d MANAGE_EXTERNAL_STORAGE allow || true
-            adb shell dumpsys package com.sec.android.gallery3d | grep -i MANAGE_EXTERNAL || true
-            adb shell mkdir -p /sdcard/Pictures
-            adb push smoke1.png /sdcard/Pictures/smoke1.png
-            adb push smoke2.png /sdcard/Pictures/smoke2.png
-            adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/smoke1.png || true
-            adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/smoke2.png || true
-            adb shell content insert --uri content://media/external/images/media --bind _data:s:/sdcard/Pictures/smoke1.png --bind mime_type:s:image/png --bind _display_name:s:smoke1.png || true
-            adb shell content insert --uri content://media/external/images/media --bind _data:s:/sdcard/Pictures/smoke2.png --bind mime_type:s:image/png --bind _display_name:s:smoke2.png || true
-            sleep 5
+            adb install -r SamsungGallery-16.0.00.47-port-v2-target${{ matrix.target_sdk }}.apk
+            adb shell pm grant com.sec.android.gallery3d android.permission.READ_MEDIA_IMAGES
+            adb shell pm grant com.sec.android.gallery3d android.permission.READ_MEDIA_VIDEO
+            adb shell pm grant com.sec.android.gallery3d android.permission.READ_MEDIA_VISUAL_USER_SELECTED || true
+            adb shell dumpsys package com.sec.android.gallery3d | grep -E "READ_MEDIA|ACCESS_MEDIA_LOCATION|MANAGE_EXTERNAL" || true
+            adb shell mkdir -p /sdcard/DCIM/Camera /sdcard/Pictures
+            adb push seed/DCIM/Camera/. /sdcard/DCIM/Camera/
+            adb push seed/Pictures/. /sdcard/Pictures/
+            adb shell content call --uri content://media --method scan_volume --arg external_primary || true
+            sleep 10
+            adb shell content query --uri content://media/external/images/media --projection _id:_display_name:relative_path:bucket_display_name > mediastore-images.txt || true
+            cat mediastore-images.txt
+            SEEDED=$(grep -c "^Row:" mediastore-images.txt || true); echo "MediaStore images seeded=$SEEDED"; test "$SEEDED" -ge 20
             adb logcat -c
             adb shell monkey -p com.sec.android.gallery3d -c android.intent.category.LAUNCHER 1
             sleep 25
@@ -123,12 +151,24 @@ jobs:
             adb shell monkey -p com.sec.android.gallery3d -c android.intent.category.LAUNCHER 1
             sleep 15
             adb exec-out screencap -p > smoke2-target${{ matrix.target_sdk }}.png
-            adb shell uiautomator dump /sdcard/ui2.xml >/dev/null 2>&1 || true
-            adb pull /sdcard/ui2.xml ui2-target${{ matrix.target_sdk }}.xml || true
+            for i in 1 2 3 4 5 6; do adb shell uiautomator dump /sdcard/ui2.xml >/dev/null 2>&1 || true; adb pull /sdcard/ui2.xml ui2-target${{ matrix.target_sdk }}.xml >/dev/null 2>&1 || true; grep -q "No pictures or videos" ui2-target${{ matrix.target_sdk }}.xml || break; sleep 5; done
             adb logcat -d > logcat2-target${{ matrix.target_sdk }}.txt
             grep -q com.sec.android.gallery3d ui2-target${{ matrix.target_sdk }}.xml || { echo "FAIL: Gallery UI not foreground after relaunch"; grep -A 40 "FATAL EXCEPTION" logcat2-target${{ matrix.target_sdk }}.txt || true; exit 1; }
             if grep -A 5 "FATAL EXCEPTION" logcat2-target${{ matrix.target_sdk }}.txt | grep -q "com.sec.android.gallery3d"; then echo "FAIL: Gallery crash after relaunch"; grep -A 40 "FATAL EXCEPTION" logcat2-target${{ matrix.target_sdk }}.txt; exit 1; fi
-            grep -o "No pictures or videos" ui-target${{ matrix.target_sdk }}.xml && echo "WARN: timeline empty" || echo "OK: timeline not empty"
+            grep -o "No pictures or videos" ui-target${{ matrix.target_sdk }}.xml && echo "WARN: timeline empty on first launch" || echo "OK: timeline not empty on first launch"
+            if grep -q "No pictures or videos" ui2-target${{ matrix.target_sdk }}.xml; then echo "FAIL: timeline empty after relaunch (mirror regression)"; grep -i -A 10 "mirror fill failed" logcat2-target${{ matrix.target_sdk }}.txt || true; exit 1; fi
+            echo "OK: timeline not empty after relaunch"
+            grep -i "mirror built rows=" logcat2-target${{ matrix.target_sdk }}.txt | tail -3 || true
+            adb shell content query --uri content://secmedia/media/raw_sql --where "'SELECT COUNT(*) AS c FROM files'" > secmedia-count.txt || true
+            cat secmedia-count.txt
+            TOTAL=$(grep -o "c=[0-9]*" secmedia-count.txt | head -1 | cut -d= -f2); echo "secmedia files total=$TOTAL (seeded 20)"; test -n "$TOTAL" && test "$TOTAL" -ge 20
+            adb shell content query --uri content://secmedia/media/raw_sql --where "'SELECT bucket_display_name AS b, COUNT(*) AS c FROM files GROUP BY bucket_display_name'" > secmedia-camera.txt || true
+            cat secmedia-camera.txt
+            CAM=$(grep "b=Camera" secmedia-camera.txt | grep -o "c=[0-9]*" | head -1 | cut -d= -f2); echo "secmedia Camera bucket=$CAM (seeded 12)"; test -n "$CAM" && test "$CAM" -ge 12
+            adb shell content query --uri content://secmedia/media/raw_sql --where "'SELECT COUNT(*) AS c FROM mxalbum'" > secmedia-albums.txt || true
+            cat secmedia-albums.txt
+            ALB=$(grep -o "c=[0-9]*" secmedia-albums.txt | head -1 | cut -d= -f2); echo "secmedia albums=$ALB"; test -n "$ALB" && test "$ALB" -ge 2
+            if grep -q "mirror fill failed" logcat2-target${{ matrix.target_sdk }}.txt; then echo "FAIL: secmedia mirror fill failed"; grep -i -A 10 "mirror fill failed" logcat2-target${{ matrix.target_sdk }}.txt; exit 1; fi
             adb shell am force-stop com.sec.android.gallery3d
             adb shell am start -W -n com.sec.android.gallery3d/com.samsung.android.gallery.app.activity.GalleryActivity | grep -E 'TotalTime|WaitTime|Status' || true
             sleep 10
@@ -154,3 +194,7 @@ jobs:
             ui-target${{ matrix.target_sdk }}.xml
             ui2-target${{ matrix.target_sdk }}.xml
             AUDIT-ci.md
+            mediastore-images.txt
+            secmedia-count.txt
+            secmedia-camera.txt
+            secmedia-albums.txt

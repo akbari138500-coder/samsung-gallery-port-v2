@@ -1,6 +1,8 @@
 package com.mahdi.galleryport;
 
 import android.content.ContentProvider;
+import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.MatrixCursor;
@@ -55,6 +57,7 @@ public class SecMediaProvider extends ContentProvider {
     private long dbBuiltAt = 0;
     private long dbGeneration = -1;
     private int dbRows = 0;
+    private String dbPermState = "";
 
     /** MediaStore.Files columns mirrored verbatim (Android 11+). */
     private static final String[] COLS = {
@@ -206,6 +209,55 @@ public class SecMediaProvider extends ContentProvider {
         "usertag", "relationship", "trash", "log"
     };
 
+
+    /**
+     * Permission check used by patched RuntimePermissionUtil.
+     * Samsung's launch group requires READ_MEDIA_IMAGES +
+     * READ_MEDIA_VIDEO + ACCESS_MEDIA_LOCATION all granted
+     * (hasPermission is all-of). On Android 14+ a user who picks
+     * "Select photos" (partial access) gets only
+     * READ_MEDIA_VISUAL_USER_SELECTED, and a user who denies media
+     * location keeps photos/video - both made Gallery treat launch
+     * permission as missing and show an empty timeline on a real
+     * phone, while CI install -g granted everything. Partial access
+     * satisfies images/video; media location is optional metadata.
+     */
+    public static int checkPerm(Context ctx, String perm) {
+        if ("android.permission.ACCESS_MEDIA_LOCATION".equals(perm)) {
+            return PackageManager.PERMISSION_GRANTED;
+        }
+        int r = ctx.checkSelfPermission(perm);
+        if (r == PackageManager.PERMISSION_GRANTED) return r;
+        if (("android.permission.READ_MEDIA_IMAGES".equals(perm)
+                || "android.permission.READ_MEDIA_VIDEO".equals(perm))
+                && Build.VERSION.SDK_INT >= 34
+                && ctx.checkSelfPermission(
+                        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
+                        == PackageManager.PERMISSION_GRANTED) {
+            return PackageManager.PERMISSION_GRANTED;
+        }
+        return r;
+    }
+
+    private String permState() {
+        Context ctx = getContext();
+        if (ctx == null) return "?";
+        StringBuilder sb = new StringBuilder();
+        for (String perm : new String[]{
+                "android.permission.READ_MEDIA_IMAGES",
+                "android.permission.READ_MEDIA_VIDEO",
+                "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+                "android.permission.READ_EXTERNAL_STORAGE"}) {
+            sb.append(ctx.checkSelfPermission(perm)
+                    == PackageManager.PERMISSION_GRANTED ? '1' : '0');
+        }
+        try {
+            sb.append(android.os.Environment.isExternalStorageManager()
+                    ? '1' : '0');
+        } catch (Exception ignored) { sb.append('?'); }
+        return sb.toString();
+    }
+
     @Override public boolean onCreate() {
         // Lazy: providers are created before Application.onCreate and
         // before any permission grant; never query MediaStore here.
@@ -246,12 +298,21 @@ public class SecMediaProvider extends ContentProvider {
     private synchronized SQLiteDatabase mirror() {
         long now = System.currentTimeMillis();
         long gen = mediaGeneration();
-        if (db != null && gen >= 0 && gen == dbGeneration
+        String perm = permState();
+        // Permission grants do not bump the MediaStore generation:
+        // a mirror built before the user granted photos (or while
+        // on partial access) must not be served after the grant.
+        // An empty mirror is only cached 2 s (heal-loop guard), so
+        // granting permission / media appearing shows up at once
+        // instead of an empty timeline for up to 5 minutes.
+        if (db != null && perm.equals(dbPermState)
+                && gen >= 0 && gen == dbGeneration
                 && now - dbBuiltAt < 300000
-                && (dbRows > 0 || now - dbBuiltAt < 15000)) {
+                && (dbRows > 0 || now - dbBuiltAt < 2000)) {
             return db;
         }
-        if (db != null && gen < 0 && now - dbBuiltAt < 60000) return db;
+        if (db != null && perm.equals(dbPermState) && gen < 0
+                && now - dbBuiltAt < 60000 && dbRows > 0) return db;
         SQLiteDatabase fresh = SQLiteDatabase.create(null);
         fresh.execSQL(createFilesSql());
         for (String sql : AUX_TABLES) {
@@ -259,41 +320,30 @@ public class SecMediaProvider extends ContentProvider {
                 Log.e(TAG, "aux table failed: " + sql, e);
             }
         }
-        Cursor c = null;
+        List<Cursor> cursors = queryMedia();
+        dbRows = 0;
+        fresh.beginTransaction();
         try {
-            c = getContext().getContentResolver().query(
-                    MediaStore.Files.getContentUri("external"), COLS,
-                    "media_type IN (1,3)", null, null);
+            for (Cursor c : cursors) {
+                try { insertRows(fresh, c); }
+                catch (Exception e) { Log.e(TAG, "mirror insert failed", e); }
+                finally { c.close(); }
+            }
+            fillComputed(fresh);
+            populateAlbums(fresh);
+            fresh.setTransactionSuccessful();
         } catch (Exception e) {
-            // A COLS entry missing on this Android version must not
-            // empty the mirror: retry with the provider's own columns.
-            try {
-                c = getContext().getContentResolver().query(
-                        MediaStore.Files.getContentUri("external"), null,
-                        "media_type IN (1,3)", null, null);
-            } catch (Exception e2) {
-                Log.e(TAG, "mirror query failed (permission?)", e2);
-            }
+            Log.e(TAG, "mirror fill failed", e);
+        } finally {
+            fresh.endTransaction();
         }
-        if (c != null) {
-            fresh.beginTransaction();
-            try {
-                insertRows(fresh, c);
-                fillComputed(fresh);
-                populateAlbums(fresh);
-                fresh.setTransactionSuccessful();
-            } catch (Exception e) {
-                Log.e(TAG, "mirror fill failed", e);
-            } finally {
-                fresh.endTransaction();
-                c.close();
-            }
-        }
+        Log.i(TAG, "mirror built rows=" + dbRows + " perm=" + perm
+                + " gen=" + gen);
         SQLiteDatabase old = db;
         db = fresh;
         dbBuiltAt = now;
         dbGeneration = gen;
-        dbRows = c == null ? 0 : dbRows;
+        dbPermState = perm;
         // Results are materialised into MatrixCursor before returning,
         // so no live cursor uses the old DB; close it to free the
         // in-memory pages instead of leaking one DB per rebuild.
@@ -301,6 +351,52 @@ public class SecMediaProvider extends ContentProvider {
             try { old.close(); } catch (Exception ignored) {}
         }
         return db;
+    }
+
+
+    /**
+     * MediaStore rows for the mirror. Primary: Files collection.
+     * Fallbacks, because a real library differs from CI seeds:
+     * a COLS entry missing on this Android version retries with the
+     * provider's own columns; a Files query that throws (partial /
+     * single-type permission filtering) or returns nothing falls
+     * back to the Images + Video collections separately.
+     */
+    private List<Cursor> queryMedia() {
+        List<Cursor> out = new ArrayList<>();
+        Uri files = MediaStore.Files.getContentUri("external");
+        Cursor c = null;
+        try {
+            c = getContext().getContentResolver().query(
+                    files, COLS, "media_type IN (1,3)", null, null);
+        } catch (Exception e) {
+            try {
+                c = getContext().getContentResolver().query(
+                        files, null, "media_type IN (1,3)", null, null);
+            } catch (Exception e2) {
+                Log.e(TAG, "Files mirror query failed (permission?)", e2);
+            }
+        }
+        if (c != null && c.getCount() > 0) { out.add(c); return out; }
+        if (c != null) c.close();
+        for (Uri uri : new Uri[]{
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI}) {
+            try {
+                Cursor cc = getContext().getContentResolver().query(
+                        uri, COLS, null, null, null);
+                if (cc != null) out.add(cc);
+            } catch (Exception e) {
+                try {
+                    Cursor cc = getContext().getContentResolver().query(
+                            uri, null, null, null, null);
+                    if (cc != null) out.add(cc);
+                } catch (Exception e2) {
+                    Log.e(TAG, "collection mirror query failed " + uri, e2);
+                }
+            }
+        }
+        return out;
     }
 
     private void insertRows(SQLiteDatabase fresh, Cursor c) {
@@ -334,17 +430,36 @@ public class SecMediaProvider extends ContentProvider {
         int idxO = c.getColumnIndex("orientation");
         SQLiteStatement st = fresh.compileStatement(insert);
         int rows = 0;
+        int failed = 0;
         try {
             while (c.moveToNext()) {
+              try {
                 st.clearBindings();
                 for (int i = 0; i < COLS.length; i++) {
                     int ci = colIdx[i];
-                    if (ci < 0 || c.isNull(ci)) st.bindNull(i + 1);
-                    else st.bindString(i + 1, c.getString(ci));
+                    if (ci < 0 || c.isNull(ci)) {
+                        st.bindNull(i + 1);
+                    } else if (c.getType(ci) == Cursor.FIELD_TYPE_BLOB) {
+                        // MediaStore xmp is a BLOB on real camera /
+                        // edited JPEGs (CI-seeded PNGs have none):
+                        // getString() throws "Unable to convert BLOB
+                        // to string", which rolled back the whole
+                        // mirror transaction -> empty timeline on a
+                        // real phone. Mirror NULL; timeline never
+                        // needs the xmp payload, and copying it would
+                        // bloat every MatrixCursor row.
+                        st.bindNull(i + 1);
+                    } else {
+                        st.bindString(i + 1, c.getString(ci));
+                    }
                 }
                 long id = idxId >= 0 ? c.getLong(idxId) : 0;
                 long taken = idxTaken >= 0 && !c.isNull(idxTaken)
                         ? c.getLong(idxTaken) : 0;
+                // Some writers store date_taken in seconds; Samsung
+                // datetime/__year are ms-based, so a seconds value
+                // would group the photo in 1970.
+                if (taken > 0 && taken < 100000000000L) taken *= 1000;
                 long modified = idxModified >= 0 && !c.isNull(idxModified)
                         ? c.getLong(idxModified) : 0;
                 int p = COLS.length;
@@ -365,12 +480,17 @@ public class SecMediaProvider extends ContentProvider {
                 st.bindLong(++p, id);              // sec_media_id
                 st.bindLong(++p, id);              // media_id
                 st.bindLong(++p, taken);           // datetime
-                try { st.executeInsert(); rows++; } catch (Exception ignored) {}
+                st.executeInsert(); rows++;
+              } catch (Exception e) {
+                // One bad row must never empty the whole mirror.
+                if (failed++ == 0) Log.e(TAG, "mirror row skipped", e);
+              }
             }
         } finally {
             st.close();
         }
-        dbRows = rows;
+        dbRows += rows;
+        if (failed > 0) Log.e(TAG, "mirror rows skipped=" + failed);
     }
 
     private static void bindStr(SQLiteStatement st, int i, String v) {
@@ -396,6 +516,7 @@ public class SecMediaProvider extends ContentProvider {
                 + " __albumName=bucket_display_name,"
                 + " __fileDuration=COALESCE(CAST(duration AS INTEGER),0),"
                 + " __secMediaId=COALESCE(CAST(_id AS INTEGER),0)");
+            fresh.execSQL("UPDATE files SET __year=CAST(strftime('%Y', datetime/1000, 'unixepoch', 'localtime') AS INTEGER) WHERE (__year IS NULL OR __year=0) AND datetime>0");
         } catch (Exception e) { Log.e(TAG, "fill __ cols failed", e); }
     }
 

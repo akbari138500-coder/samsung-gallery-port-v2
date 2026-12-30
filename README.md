@@ -101,3 +101,30 @@ Fixes, features/Persian kept:
   them each CI run mints an ephemeral key and the APK will NOT
   update over a previous install (uninstall first, data lost).
   Verify the cert SHA-256 printed in the Sign step before shipping.
+
+## Photo-discovery fix (2026-12-30, real phone found no photos)
+Root cause: MediaStore `xmp` is a BLOB on real camera/edited JPEGs.
+The mirror bound every column with `getString()`, which throws
+"Unable to convert BLOB to string"; the exception escaped the row
+loop and rolled back the whole mirror transaction, so the timeline
+was empty on a real library. CI seeds were PNGs inserted manually
+(xmp NULL), so smoke passed. Fixes:
+- Blob columns mirror as NULL (timeline never needs xmp payload),
+  per-row insert isolation (one bad row cannot empty the mirror),
+  `date_taken` seconds→ms normalisation, `__year` backfilled from
+  the effective datetime.
+- Permission realism: `READ_MEDIA_VISUAL_USER_SELECTED` declared;
+  Samsung's all-of launch check (IMAGES+VIDEO+ACCESS_MEDIA_LOCATION)
+  is routed through `SecMediaProvider.checkPerm`, so partial
+  ("Select photos") access and denied media-location no longer
+  read as "no permission". Mirror cache is permission-state-aware
+  (grants don't bump the MediaStore generation) and an empty
+  mirror is cached only 2 s. Files-collection failure/empty falls
+  back to Images+Video collections.
+- CI smoke now seeds 12 DCIM/Camera + 6 Pictures JPEGs carrying
+  XMP APP1 segments (scanner populates xmp BLOB) + 2 PNGs, installs
+  WITHOUT `-g`/all-files appop, grants only READ_MEDIA_IMAGES/
+  VIDEO/VISUAL (no ACCESS_MEDIA_LOCATION, no MANAGE_EXTERNAL_
+  STORAGE - real-phone conditions), and asserts MediaStore count,
+  secmedia `files` total ≥20, Camera bucket ≥12, albums ≥2, and a
+  non-empty timeline after relaunch.
