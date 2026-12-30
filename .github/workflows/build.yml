@@ -110,20 +110,20 @@ jobs:
             adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
             adb pull /sdcard/ui.xml ui-target${{ matrix.target_sdk }}.xml || true
             adb logcat -d > logcat-target${{ matrix.target_sdk }}.txt
-            PID=$(grep -m1 com.sec.android.gallery3d ui-target${{ matrix.target_sdk }}.xml || true)
-            echo "pid=$PID"
-            grep -i "SecMediaProvider" logcat-target${{ matrix.target_sdk }}.txt | head -20 || true
-            if [ -z "$PID" ]; then echo "FAIL: process dead after launch"; grep -A 40 "FATAL EXCEPTION" logcat-target${{ matrix.target_sdk }}.txt || tail -100 logcat-target${{ matrix.target_sdk }}.txt; exit 1; fi
+            grep -q com.sec.android.gallery3d ui-target${{ matrix.target_sdk }}.xml || { echo "FAIL: Gallery UI not foreground after launch"; grep -A 40 "FATAL EXCEPTION" logcat-target${{ matrix.target_sdk }}.txt || tail -100 logcat-target${{ matrix.target_sdk }}.txt; exit 1; }
+            grep -i "SecMediaProvider" logcat-target${{ matrix.target_sdk }}.txt | head -5 || true
             if grep -A 5 "FATAL EXCEPTION" logcat-target${{ matrix.target_sdk }}.txt | grep -q "com.sec.android.gallery3d"; then echo "FAIL: Gallery crash in logcat"; grep -A 40 "FATAL EXCEPTION" logcat-target${{ matrix.target_sdk }}.txt; exit 1; fi
             adb shell am force-stop com.sec.android.gallery3d
             adb shell monkey -p com.sec.android.gallery3d -c android.intent.category.LAUNCHER 1
             sleep 15
             adb exec-out screencap -p > smoke2-target${{ matrix.target_sdk }}.png
+            adb shell uiautomator dump /sdcard/ui2.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/ui2.xml ui2-target${{ matrix.target_sdk }}.xml || true
             adb logcat -d > logcat2-target${{ matrix.target_sdk }}.txt
-            PID2=$(adb shell dumpsys window windows | grep -m1 com.sec.android.gallery3d || true)
-            if [ -z "$PID2" ]; then echo "FAIL: process dead after relaunch"; grep -A 40 "FATAL EXCEPTION" logcat2-target${{ matrix.target_sdk }}.txt || true; exit 1; fi
-            grep -o "No pictures or videos" ui-target${{ matrix.target_sdk }}.xml && echo "WARN: timeline empty (seeded media not shown)" || echo "OK: timeline not empty"
-            echo "OK: alive after launch+relaunch, pid $PID2"
+            grep -q com.sec.android.gallery3d ui2-target${{ matrix.target_sdk }}.xml || { echo "FAIL: Gallery UI not foreground after relaunch"; grep -A 40 "FATAL EXCEPTION" logcat2-target${{ matrix.target_sdk }}.txt || true; exit 1; }
+            if grep -A 5 "FATAL EXCEPTION" logcat2-target${{ matrix.target_sdk }}.txt | grep -q "com.sec.android.gallery3d"; then echo "FAIL: Gallery crash after relaunch"; grep -A 40 "FATAL EXCEPTION" logcat2-target${{ matrix.target_sdk }}.txt; exit 1; fi
+            grep -o "No pictures or videos" ui-target${{ matrix.target_sdk }}.xml && echo "WARN: timeline empty" || echo "OK: timeline not empty"
+            echo "OK: Gallery alive after launch+relaunch, no FATAL"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -135,4 +135,5 @@ jobs:
             logcat-target${{ matrix.target_sdk }}.txt
             logcat2-target${{ matrix.target_sdk }}.txt
             ui-target${{ matrix.target_sdk }}.xml
+            ui2-target${{ matrix.target_sdk }}.xml
             AUDIT-ci.md
